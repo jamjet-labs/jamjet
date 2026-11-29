@@ -297,6 +297,7 @@ def compile_agent_to_ir(
     model_ref = parse_model_ref(agent.model).litellm_model
     tool_schemas = [_tool_schema(td) for td in agent._tools]
     tools_map = _tools_map(agent)
+    skills_manifest = _skills_manifest(agent)
 
     nodes: dict[str, Any] = {}
     edges: list[dict[str, Any]] = []
@@ -364,6 +365,10 @@ def compile_agent_to_ir(
                 "tools": tools_map,
             },
         }
+        if skills_manifest is not None:
+            # Agent Skills: the frozen manifest the dispatch enforces (it reads the copy seeded
+            # into state by build_initial_state). Only for an agent with skills.
+            tools_kind["input"]["agentskills"] = skills_manifest
         if claim_by_execution or drive:
             tools_kind["claim"] = "by_execution"
         nodes[tools_id] = _node(
@@ -442,6 +447,12 @@ def compile_agent_to_ir(
     # one agent is never reused for another.
     if agent.agent_ref is not None:
         ir["agent_ref"] = agent.agent_ref
+    # Agent Skills: the manifest pinned at Agent(...) construction (names, bundle and file
+    # hashes, caps, scripts, paths relative to the skills root; no absolute root) is the trust
+    # anchor the worker checks bytes against. Before versioning, so re-locking a skill makes a
+    # new graph version. An agent without skills gets no key and keeps its version.
+    if skills_manifest is not None:
+        ir["agentskills"] = skills_manifest
 
     # Content-version the IR: the runtime caches by (workflow_id, version)
     # immutably, so a changed agent (tools / instructions / max_turns / timeout
@@ -478,13 +489,34 @@ def build_initial_state(
             {"role": "system", "content": agent.instructions or "You are a helpful assistant."},
             {"role": "user", "content": prompt},
         ]
-    return {
+    state: dict[str, Any] = {
         "messages": messages,
         "tools": _tools_map(agent),
     }
+    # Agent Skills: the dispatch on the worker enforces this copy of the pinned manifest (the
+    # same one compiled into the IR). Only for an agent with skills.
+    skills_manifest = _skills_manifest(agent)
+    if skills_manifest is not None:
+        state["agentskills"] = skills_manifest
+    return state
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
+
+
+def _skills_manifest(agent: Agent) -> dict[str, Any] | None:
+    """The agent's frozen skill manifest without its absolute ``root``, or ``None`` without skills.
+
+    The root is where the lock file sits on the machine that built the agent; a worker finds the
+    skill folders under ``JAMJET_SKILLS_ROOT`` (default: its cwd) instead, so the graph does not
+    depend on, or reveal, the builder's layout.
+    """
+    skillset = getattr(agent, "skillset", None)
+    if skillset is None:
+        return None
+    manifest = skillset.manifest()
+    manifest.pop("root", None)
+    return manifest
 
 
 def _tools_map(agent: Agent) -> dict[str, str]:

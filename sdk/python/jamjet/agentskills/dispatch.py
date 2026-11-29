@@ -19,7 +19,8 @@ skills. For each turn:
    `"error: ..."` text.
 
 Every call the guard or the tool decided is appended to `tool_calls_log` as `{"tool", "input",
-"output", "duration_us", "skill_events", "active_skills"}`, refusals included. `active_skills` is the
+"output", "duration_us", "skill_events", "active_skills", "tool_call_id"}`, refusals included
+(`tool_call_id` is the id the call was dispatched under; the in-process result leaves it out). `active_skills` is the
 granted skills (`name@hash`) when the call was made. A call to a tool the agent does not have, which
 the guard allows, keeps today's `"Error: unknown tool ..."` result and is not logged.
 """
@@ -227,6 +228,7 @@ async def _one_call(
                 "duration_us": (time.perf_counter_ns() - t0) / 1000,
                 "skill_events": ctx.events,
                 "active_skills": active,
+                "tool_call_id": call_id,
             }
         )
         return output

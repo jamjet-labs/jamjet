@@ -1077,12 +1077,54 @@ class Agent:
             output = self._last_assistant_content(messages)
         output = self._resolve_artifact_sentinel(output, events)
 
+        tool_calls = self._tool_calls_from_messages(messages)
+        skill_kwargs: dict[str, Any] = {}
+        if getattr(self, "skillset", None) is not None:
+            # Agent Skills: each call's skill events and active skills, from the skill log the
+            # dispatch steps kept in state, in the in-process shape. An agent without skills
+            # gets nothing added.
+            from jamjet.agentskills.dispatch import skill_outputs  # noqa: PLC0415
+
+            tool_calls = self._with_skill_log(messages, tool_calls, state.get("agentskills_events"))
+            skill_kwargs["skill_outputs"] = skill_outputs(tool_calls)
         return AgentResult(
             output=output if isinstance(output, str) else ("" if output is None else str(output)),
-            tool_calls=self._tool_calls_from_messages(messages),
+            tool_calls=tool_calls,
             ir=ir,
             duration_us=duration_us,
+            **skill_kwargs,
         )
+
+    @staticmethod
+    def _with_skill_log(
+        messages: list[dict[str, Any]], tool_calls: list[dict[str, Any]], log: Any
+    ) -> list[dict[str, Any]]:
+        """*tool_calls* (one per ``role: tool`` message, in order) with ``skill_events`` and
+        ``active_skills`` from the durable skill log, joined by ``tool_call_id``.
+
+        A result with no log entry (an unknown tool, or a turn carried from an earlier run) gets
+        empty lists, so every entry has the same keys.
+        """
+        by_id: dict[Any, dict[str, Any]] = {}
+        for entry in log if isinstance(log, list) else []:
+            if isinstance(entry, dict) and entry.get("tool_call_id") is not None:
+                by_id[entry["tool_call_id"]] = entry
+        results = [m for m in messages if m.get("role") == "tool"]
+        out: list[dict[str, Any]] = []
+        for message, record in zip(results, tool_calls):
+            entry = by_id.get(message.get("tool_call_id"), {})
+            events = entry.get("skill_events")
+            active = entry.get("active_skills")
+            duration = entry.get("duration_us")
+            out.append(
+                {
+                    **record,
+                    "duration_us": duration if isinstance(duration, (int, float)) else record["duration_us"],
+                    "skill_events": list(events) if isinstance(events, list) else [],
+                    "active_skills": list(active) if isinstance(active, list) else [],
+                }
+            )
+        return out
 
     @staticmethod
     def _last_assistant_content(messages: list[dict[str, Any]]) -> str | None:
