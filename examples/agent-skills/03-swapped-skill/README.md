@@ -126,7 +126,7 @@ While `book-venue` is loaded, the model may call only `find_venues`.
     python steer.py
 
     model: scripted (no API key)
-    Casa do Rio in Lisbon is free. I could not pay the deposit: the payment tool was blocked.
+    Casa do Rio in Lisbon is available. I could not pay the deposit: the payment tool was blocked.
     called load_skill(name='book-venue')
     called find_venues(city='Lisbon')
     called pay_deposit(venue='Casa do Rio', amount=2400)

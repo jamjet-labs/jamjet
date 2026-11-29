@@ -7,7 +7,7 @@ default (no API key), `--live` runs a real model. Source for the demo video; see
 its [`VIDEO-SCRIPT.md`](./database-guard/VIDEO-SCRIPT.md).
 
 **Also featured:** [`venue-booking-agent/`](./venue-booking-agent/) - the code-along
-series. Nine steps build one venue-booking agent with the JamJet SDK. No API key needed.
+series. Thirteen steps build one venue-booking agent with the JamJet SDK. No API key needed.
 
 **Agent Skills:** [`agent-skills/`](./agent-skills/) - three small examples of governed
 Agent Skills (jamjet 0.15.0): a first skill, a script that waits for approval, and a

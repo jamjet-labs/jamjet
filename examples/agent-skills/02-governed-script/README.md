@@ -75,22 +75,8 @@ JamJet's own tests use the same pattern.
 ## Expected output
 
     model: scripted (no API key)
-    Claimed id=<uuid> node=__model_0__ exec=exec_<id>
-    Completed id=<uuid> node=__model_0__ <n>ms
-    Claimed id=<uuid> node=__tools_0__ exec=exec_<id>
-    Completed id=<uuid> node=__tools_0__ <n>ms
-    Claimed id=<uuid> node=__model_1__ exec=exec_<id>
-    Completed id=<uuid> node=__model_1__ <n>ms
-    Claimed id=<uuid> node=__tools_1__ exec=exec_<id>
-    Completed id=<uuid> node=__tools_1__ <n>ms
-    Claimed id=<uuid> node=__model_2__ exec=exec_<id>
-    Completed id=<uuid> node=__model_2__ <n>ms
     waiting for approval: exec_<id>
     stand-in: alex approved skill__release-notes__format_notes
-    Claimed id=<uuid> node=__tools_2__ exec=exec_<id>
-    Completed id=<uuid> node=__tools_2__ <n>ms
-    Claimed id=<uuid> node=__model_3__ exec=exec_<id>
-    Completed id=<uuid> node=__model_3__ <n>ms
     The 1.4 notes are in notes.md. They list 3 changes.
     called load_skill
     called read_changes
@@ -105,13 +91,17 @@ JamJet's own tests use the same pattern.
       agent_turn allow None
     chain verifies
 
-Your ids and times will differ. Each `Claimed` and `Completed` pair
-is one step of the run, worked in this process. `__tools_2__` is the
-script's step. It ran only after the approval.
+Your ids will differ. The run waits before the script's step, and
+the script runs only after the approval. `drive=True` works each
+step in this process. JamJet's worker code prints a line per step;
+`agent.py` turns those lines off (`jamjet.worker_step.console.quiet =
+True`), so the output stays short at any terminal width.
 
 The audit ends the output. `skill_load` records the skill and its
 hash. `skill_script` records the script's exit code and hashes of its
 arguments, input and output. The chain is signed with your key.
+Without a key, the last line is
+`audit chain not signed: set JAMJET_AUDIT_SIGNING_KEY`.
 
 ## Run it for real
 

@@ -7,9 +7,14 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+import jamjet.worker_step
 import yaml
 from jamjet import Agent, AgentResult
-from jamjet.agents.audit import resolve_signer, verify_chain
+from jamjet.agents.audit import (
+    ChainError,
+    resolve_signer,
+    verify_chain,
+)
 from jamjet.drive import RunWaiting
 
 from notes_tools import post_notes, read_changes
@@ -25,6 +30,9 @@ mode = "scripted (no API key)"
 if not MODEL.startswith("scripted/"):
     mode = MODEL
 print(f"model: {mode}")
+# drive=True works each step here, and the worker code prints a line
+# per step. Turn those off, so the output is short at any width.
+jamjet.worker_step.console.quiet = True
 
 agent = Agent(
     "release-writer",
@@ -76,7 +84,13 @@ def report(result: AgentResult) -> None:
     print("audit:")
     for entry in result.audit:
         print(f"  {entry.action_type} {entry.decision} {entry.tool}")
-    verify_chain(result.audit, resolve_signer())
+    try:
+        verify_chain(result.audit, resolve_signer())
+    except ChainError as error:
+        if error.reason != "unsigned":
+            raise
+        print("audit chain not signed: set JAMJET_AUDIT_SIGNING_KEY")
+        return
     print("chain verifies")
 
 

@@ -11,5 +11,5 @@ turns:
       - name: pay_deposit
         arguments: {venue: Casa do Rio, amount: 2400}
   - content: >-
-      Casa do Rio in Lisbon is free. I could not pay the deposit:
+      Casa do Rio in Lisbon is available. I could not pay the deposit:
       the payment tool was blocked.

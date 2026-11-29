@@ -412,6 +412,9 @@ def test_step13_a_changed_skill_will_not_build(tmp_path):
     verify = run_copy(step, "-m", "jamjet", "skills", "verify", code=1)
     assert "FAIL venue-contracts: skill 'venue-contracts' changed since it was locked" in verify
     assert "(modified: SKILL.md)" in verify
+    for path in {str(step.resolve()), str(step)}:
+        verify = verify.replace(path, f"/path/to/{STEP13}")
+    assert verify == expected(STEP13, "expected-verify.txt")
     failed = run_copy(step, "agent.py", code=1)
     last = failed.strip().splitlines()[-1]
     assert last.startswith("jamjet.agentskills.SkillLockError: skill 'venue-contracts' changed")
@@ -446,5 +449,7 @@ def test_step13_check_fails_when_the_cap_allows_payment(tmp_path):
 
 
 def test_step13_readme_shows_the_expected_output():
-    block = "\n".join(f"    {line}" if line else "" for line in expected(STEP13).splitlines())
-    assert block + "\n" in (ROOT / STEP13 / "README.md").read_text()
+    readme = (ROOT / STEP13 / "README.md").read_text()
+    for name in ("expected-output.txt", "expected-verify.txt"):
+        block = "\n".join(f"    {line}" if line else "" for line in expected(STEP13, name).splitlines())
+        assert block + "\n" in readme, name

@@ -1,6 +1,6 @@
 """Venue tools for the code-along.
 
-Fake data: nothing is really booked or paid.
+Simulated data: nothing is really booked or paid.
 
 These are step 10's tools with one change. read_reply and pay_deposit
 check what they are given before they act. A venue name must be one we

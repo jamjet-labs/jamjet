@@ -125,8 +125,8 @@ on the scripted model only.
 ## The same folder in Claude Code
 
 The folder is a standard skill, so other tools that read Agent Skills
-can load it unchanged. To try it in Claude Code, copy it into a
-project's `.claude/skills/` folder:
+should load it unchanged (we have not run that check). To try it in
+Claude Code, copy it into a project's `.claude/skills/` folder:
 
     mkdir -p .claude/skills
     cp -R skills/title-check .claude/skills/

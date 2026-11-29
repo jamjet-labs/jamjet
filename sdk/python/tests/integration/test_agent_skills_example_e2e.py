@@ -35,7 +35,7 @@ def test_governed_script_parks_for_approval_on_the_real_engine(tmp_path: Path) -
     port, sidecar = free_port(), free_port()
     url = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if k not in UNSET}
-    env.update(JAMJET_AUDIT_SIGNING_KEY=TEST_SIGNING_KEY, JAMJET_RUNTIME_URL=url, COLUMNS="200")
+    env.update(JAMJET_AUDIT_SIGNING_KEY=TEST_SIGNING_KEY, JAMJET_RUNTIME_URL=url, COLUMNS="80")
 
     log = project / "jamjet-dev.log"
     with log.open("w") as out:

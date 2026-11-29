@@ -32,13 +32,13 @@ def run(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
     code: int = 0,
+    signed: bool = True,
 ) -> str:
     """Run a command of an example the way its README says; return stdout,
     or stdout plus stderr when it should fail (code is not 0)."""
-    child_env = {k: v for k, v in os.environ.items() if k not in UNSET}
-    child_env["JAMJET_AUDIT_SIGNING_KEY"] = TEST_SIGNING_KEY
-    # Wide enough that the drive loop's worker lines never wrap.
-    child_env["COLUMNS"] = "200"
+    child_env = {k: v for k, v in os.environ.items() if k not in UNSET | {"JAMJET_AUDIT_SIGNING_KEY"}}
+    if signed:
+        child_env["JAMJET_AUDIT_SIGNING_KEY"] = TEST_SIGNING_KEY
     child_env.update(env or {})
     done = subprocess.run(
         [sys.executable, *argv],
@@ -225,10 +225,8 @@ def test_governed_script_waits_for_approval_then_finishes():
     assert local(out, GOVERNED) == expected(GOVERNED)
     lines = out.splitlines()
     approved = lines.index(f"stand-in: alex approved {SCRIPT_TOOL}")
-    script_step = next(i for i, line in enumerate(lines) if "node=__tools_2__" in line)
-    # The run parked before the script's step, and the script ran only after the approval.
     assert lines[approved - 1].startswith("waiting for approval: exec_")
-    assert approved < script_step
+    assert not [line for line in lines if line.startswith(("Claimed", "Completed"))]
     audit = lines[lines.index("audit:") + 1 :]
     assert audit == [
         "  tool_call allow load_skill",
@@ -239,6 +237,42 @@ def test_governed_script_waits_for_approval_then_finishes():
         "  agent_turn allow None",
         "chain verifies",
     ]
+
+
+# Runs no_engine.py's run, but looks for the script's output folder at the
+# moment the run waits, before it approves.
+LOOK_THEN_APPROVE = """
+import asyncio
+from pathlib import Path
+import agent, no_engine
+def look(waiting):
+    ran = (Path(".jamjet/skill-outputs") / waiting.execution_id).exists()
+    print(f"script ran before approval: {ran}")
+    no_engine.approve_here(waiting)
+agent.report(asyncio.run(agent.run(on_wait=look)))
+"""
+
+
+def test_governed_script_runs_only_after_the_approval(tmp_path):
+    copy = copy_example(GOVERNED, tmp_path)
+    out = run(copy, "-c", LOOK_THEN_APPROVE).splitlines()
+    assert "script ran before approval: False" in out
+    assert out.index("script ran before approval: False") < out.index(f"stand-in: alex approved {SCRIPT_TOOL}")
+    (wrote,) = [line for line in out if line.startswith("wrote notes.md")]
+    assert (copy / wrote.split(" in ", 1)[1] / "notes.md").exists()
+
+
+def test_governed_script_output_does_not_depend_on_the_terminal_width():
+    for columns in ("80", "40", "300"):
+        out = run(GOVERNED, "no_engine.py", env={"COLUMNS": columns})
+        assert local(out, GOVERNED) == expected(GOVERNED), columns
+
+
+def test_governed_script_without_a_signing_key_says_so_and_finishes():
+    out = run(GOVERNED, "no_engine.py", signed=False)
+    lines = local(out, GOVERNED).splitlines()
+    assert lines[-1] == "audit chain not signed: set JAMJET_AUDIT_SIGNING_KEY"
+    assert lines[:-1] == expected(GOVERNED).splitlines()[:-1]
 
 
 def test_governed_script_writes_its_notes_in_the_run_folder():
