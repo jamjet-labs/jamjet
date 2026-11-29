@@ -14,7 +14,8 @@ first failure, so a bad skill never reaches a run:
 Script tools: a file directly in the skill's `scripts/` folder (not in a subfolder, not a dotfile)
 is a script when its name ends in `.py` or `.sh` or it has an exec bit. Its tool name is
 `skill__<skill>__<stem>`. Two scripts with the same stem in one skill are refused. Scripts are
-exposed only when the skill's cap has `scripts: True`.
+exposed only when the skill's cap has `scripts: True`; an exposed script whose tool name is not
+1-64 of `a-z A-Z 0-9 _ -` (what model providers accept) is refused with `SkillSpecError`.
 
 `manifest()` is plain JSON, every list sorted or in `skills=` order:
 
@@ -40,17 +41,21 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import re
 import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from jamjet.agentskills import SkillCapError, SkillSpecError
 from jamjet.agentskills.bundle import Bundle, bundle_of
 from jamjet.agentskills.caps import SkillCap, base_tools, cap_for, expand_skill_patterns, requested_gap
 from jamjet.agentskills.lock import SkillLock
 from jamjet.agentskills.spec import AgentSkill, parse_skill
+
+if TYPE_CHECKING:
+    from jamjet.tools.decorators import ToolDefinition
 
 MANIFEST_VERSION = 1
 SCRIPTS_DIR = "scripts"
@@ -61,6 +66,8 @@ _RESERVED_ENV = frozenset({"PATH", "HOME", "TMPDIR", "SKILL_DIR", "PYTHONDONTWRI
 _RESERVED_ENV_PREFIX = "LC_"
 
 _SKILL_PATTERN_PREFIX = "skill:"
+
+_TOOL_NAME_RE = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 
 CATALOG_HEADER = (
     "## Skills\n"
@@ -131,6 +138,8 @@ class SkillSet:
             cap = cap_for(policy, skill.name)
             _check_env(skill.name, cap.env)
             all_scripts = _scripts_of(skill, bundle)
+            if cap.scripts:
+                _check_tool_names(skill, all_scripts)
             gap = requested_gap(skill, dataclasses.replace(cap, tools=cap.tools | base))
             if gap and strict:
                 raise SkillCapError(
@@ -177,6 +186,15 @@ class SkillSet:
             },
             "base_tools": sorted(self.base_tools),
         }
+
+    def tool_definitions(self) -> list[ToolDefinition]:
+        """The skill tools for this set: `load_skill`, `read_skill_file`, then one per exposed script.
+
+        Built from `manifest()`, so the tools see exactly what was pinned here. See `jamjet.agentskills.tools`.
+        """
+        from jamjet.agentskills.tools import tool_definitions  # noqa: PLC0415 - tools imports this module's package
+
+        return tool_definitions(self.manifest())
 
     def gaps(self) -> dict[str, list[str]]:
         """The requested-tools gap of each skill that has one, in `skills=` order."""
@@ -257,6 +275,15 @@ def _scripts_of(skill: AgentSkill, bundle: Bundle) -> tuple[SkillScript, ...]:
             )
         by_stem[stem] = SkillScript(tool=f"skill__{skill.name}__{stem}", path=rel, stem=stem)
     return tuple(by_stem.values())
+
+
+def _check_tool_names(skill: AgentSkill, scripts: tuple[SkillScript, ...]) -> None:
+    for script in scripts:
+        if not _TOOL_NAME_RE.fullmatch(script.tool):
+            raise SkillSpecError(
+                f"{skill.folder / script.path}: its tool name {script.tool!r} must be 1-64 letters, digits, "
+                "'_' or '-'; rename the script (for example without dots) or turn scripts off in its cap"
+            )
 
 
 def _executable(path: Path) -> bool:

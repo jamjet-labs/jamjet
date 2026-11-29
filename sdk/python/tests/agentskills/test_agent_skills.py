@@ -234,8 +234,8 @@ def test_catalog_appended_exactly(project: Path) -> None:
     assert agent.skillset is not None
     assert agent.skillset.catalog_text() == expected_catalog
     assert agent.instructions == INSTRUCTIONS + "\n\n" + expected_catalog
-    # Skill tools are registered in a later task; the agent's tools are unchanged here.
-    assert agent.tool_names == ["search_venues", "pay_deposit"]
+    # The skill tools follow the agent's own; no scripts are exposed under the default cap.
+    assert agent.tool_names == ["search_venues", "pay_deposit", "load_skill", "read_skill_file"]
 
 
 def test_catalog_keeps_skills_order(project: Path) -> None:

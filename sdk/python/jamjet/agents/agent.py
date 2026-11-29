@@ -239,6 +239,11 @@ class Agent:
             if defn is None:
                 raise TypeError(f"{t!r} is not a @tool-decorated function. Wrap it with @jamjet.tool first.")
             self._tools.append(defn)
+        if self.skillset is not None:
+            from jamjet.agentskills.tools import check_no_shadowing  # noqa: PLC0415
+
+            check_no_shadowing(self.tool_names)
+            self._tools.extend(self.skillset.tool_definitions())
 
     @property
     def tool_names(self) -> list[str]:
