@@ -207,6 +207,28 @@ def test_duplicate_skill_names_refused(tmp_path: Path) -> None:
     assert str(second) in message
 
 
+@pytest.mark.parametrize("where", ["sibling", "symlink"])
+def test_skill_outside_the_lock_folder_refused(tmp_path: Path, where: str) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    elsewhere = make_skill(tmp_path / "elsewhere", "invoice-pdf")
+    folder = elsewhere
+    if where == "symlink":
+        # A link inside the lock folder that resolves outside it is outside too.
+        (project / "skills").mkdir()
+        folder = project / "skills" / "invoice-pdf"
+        folder.symlink_to(elsewhere, target_is_directory=True)
+    lock = project / "skills.lock"
+    lock_skills(lock, elsewhere)
+
+    with pytest.raises(SkillSpecError) as excinfo:
+        make_agent(skills=[folder], skills_lock=lock)
+
+    message = str(excinfo.value)
+    assert str(folder) in message
+    assert "keep skills next to skills.lock" in message
+
+
 def test_duplicate_refused_before_lock_check(tmp_path: Path) -> None:
     # Neither is locked: the duplicate is still what gets reported.
     first = make_skill(tmp_path / "team-a", "invoice-pdf")

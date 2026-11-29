@@ -4,6 +4,8 @@
 `SkillSet.build(folders, lock_path, policy)` checks every folder in this order and raises at the
 first failure, so a bad skill never reaches a run:
 
+0. the folder, after resolving symlinks, is inside the folder that holds the lock file (a run finds
+   skills under its skills root, so a skill outside it could not be checked there);
 1. `bundle_of` (size caps, symlink refusal), before SKILL.md is read;
 2. `parse_skill` (the Agent Skills spec);
 3. no two folders share a skill name (checked across all folders before any lock check);
@@ -118,8 +120,10 @@ class SkillSet:
 
         parsed: list[tuple[AgentSkill, Bundle]] = []
         seen: dict[str, Path] = {}
+        lock_dir = Path(os.path.realpath(Path(lock_path).parent))
         for folder in folders:
             path = Path(os.path.abspath(folder))
+            _check_under_lock(path, lock_dir, Path(lock_path).name)
             bundle = bundle_of(path)
             skill = _parse(path)
             if skill.name in seen:
@@ -291,6 +295,19 @@ def _executable(path: Path) -> bool:
         return bool(os.lstat(path).st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
     except OSError as exc:
         raise SkillSpecError(f"{path}: cannot read: {exc}") from exc
+
+
+def _check_under_lock(folder: Path, lock_dir: Path, lock_name: str) -> None:
+    real = Path(os.path.realpath(folder))
+    try:
+        inside = os.path.commonpath([real, lock_dir]) == str(lock_dir)
+    except ValueError:  # Windows: a different drive
+        inside = False
+    if not inside:
+        raise SkillSpecError(
+            f"skill folder {folder} is not inside {lock_dir}, the folder that holds {lock_name}; "
+            f"keep skills next to {lock_name} (in that folder or below it)"
+        )
 
 
 def _relative(folder: Path, root: Path) -> str:

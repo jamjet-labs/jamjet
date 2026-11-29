@@ -43,8 +43,10 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Mapping
-from pathlib import Path
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from jamjet.agentskills import SkillError, SkillSpecError
@@ -76,6 +78,9 @@ OUTPUTS_DIR = (".jamjet", "skill-outputs")
 """Script outputs are kept under `<skills root>/.jamjet/skill-outputs/<run id>/<call id>/`."""
 
 SKILLS_ROOT_ENV = "JAMJET_SKILLS_ROOT"
+
+_DEFAULT_ROOT: ContextVar[str | None] = ContextVar("jamjet_skills_default_root", default=None)
+"""The skills root when the manifest has none and `JAMJET_SKILLS_ROOT` is unset (see `default_skills_root`)."""
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 _MAX_SAME_ID = 1000
@@ -177,7 +182,9 @@ def _load_skill(ctx: SkillContext, name: Any) -> str:
     if entry is None:
         text = f"blocked: not-loaded: this agent has no skill named {clip(name)}"
         return refuse(ctx, "not-loaded", text, skill=name, tool=LOAD_SKILL)
-    folder = skill_folder(ctx.manifest, entry)
+    folder, blocked = _folder_or_refusal(ctx, name, entry, LOAD_SKILL)
+    if folder is None:
+        return blocked
     problem = _bundle_drift(folder, entry)
     data: bytes | None = None
     if problem is None:
@@ -208,7 +215,9 @@ def _read_skill_file(ctx: SkillContext, name: Any, path: Any) -> str:
             why = "it is not a file of the skill"
         text = f"blocked: path: cannot read {clip(path)}: {why}; give a path relative to the skill folder"
         return refuse(ctx, "path", text, skill=name, tool=READ_SKILL_FILE)
-    folder = skill_folder(ctx.manifest, entry)
+    folder, blocked = _folder_or_refusal(ctx, name, entry, READ_SKILL_FILE)
+    if folder is None:
+        return blocked
     data, problem = _verified(folder, entry, path)
     if data is None:
         text = f"blocked: drift: {path} of skill {name} changed since the agent was built"
@@ -243,7 +252,9 @@ async def _run_script(ctx: SkillContext, tool_name: Any, args: Any, stdin: Any) 
 
     entry = skill_entry(ctx.manifest, skill)
     assert entry is not None
-    folder = skill_folder(ctx.manifest, entry)
+    folder, blocked = _folder_or_refusal(ctx, skill, entry, tool_name)
+    if folder is None:
+        return blocked
     problem = _bundle_drift(folder, entry)
     if problem is None:
         _data, problem = _verified(folder, entry, script)
@@ -357,20 +368,76 @@ def _safe_id(value: Any) -> str:
 def skills_root(manifest: Mapping[str, Any]) -> Path:
     """The folder the manifest's skill paths are relative to.
 
-    The manifest's own `root` when it has one; otherwise `JAMJET_SKILLS_ROOT`, else the current
-    folder (the durable IR carries the manifest without an absolute root).
+    The manifest's own `root` when it has one (in process: the lock file's folder). Otherwise (the
+    durable IR and run state carry the manifest without one) `JAMJET_SKILLS_ROOT`, else the default
+    set by `default_skills_root` (a driven run in the process that built the agent), else the
+    current folder.
     """
     root = manifest.get("root")
     if not isinstance(root, str) or not root:
-        root = os.environ.get(SKILLS_ROOT_ENV) or os.getcwd()
+        root = os.environ.get(SKILLS_ROOT_ENV) or _DEFAULT_ROOT.get() or os.getcwd()
     return Path(os.path.abspath(root))
 
 
-def skill_folder(manifest: Mapping[str, Any], entry: Mapping[str, Any]) -> Path:
+@contextmanager
+def default_skills_root(root: str | Path) -> Iterator[None]:
+    """Within the block, a manifest with no `root` resolves to `root` when `JAMJET_SKILLS_ROOT` is unset.
+
+    `Agent.run_durable(drive=True)` sets it to the agent's lock folder around the drive, so the
+    dispatch steps it runs in this process find the skills where the agent found them. It is
+    process-local (a context variable) and nothing in run state can set it; a separate worker
+    keeps `JAMJET_SKILLS_ROOT` or its cwd.
+    """
+    token = _DEFAULT_ROOT.set(os.path.abspath(root))
+    try:
+        yield
+    finally:
+        _DEFAULT_ROOT.reset(token)
+
+
+def contained_folder(manifest: Mapping[str, Any], entry: Mapping[str, Any]) -> Path | None:
+    """The skill's folder under the skills root, or None when its manifest path is not a relative
+    path that stays inside the root (absolute, a drive, or escaping with `..`, checked after
+    normalising and again after resolving symlinks)."""
     path = entry.get("path")
-    if not isinstance(path, str) or not path:
-        raise SkillSpecError("manifest entry has no skill path")
-    return Path(os.path.abspath(skills_root(manifest) / path))
+    if not isinstance(path, str) or not path or "\x00" in path:
+        return None
+    if PurePosixPath(path).is_absolute() or PureWindowsPath(path).drive or path.startswith(("/", "\\")):
+        return None
+    root = skills_root(manifest)
+    folder = Path(os.path.normpath(root / path))
+    if not _inside(folder, root):
+        return None
+    if not _inside(Path(os.path.realpath(folder)), Path(os.path.realpath(root))):
+        return None
+    return folder
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        return os.path.commonpath([path, root]) == str(root)
+    except ValueError:  # different drives
+        return False
+
+
+def _folder_or_refusal(ctx: SkillContext, skill: Any, entry: Mapping[str, Any], tool: Any) -> tuple[Path | None, str]:
+    """`(folder, "")` for a contained skill folder, else `(None, refusal text)` with a `path` refusal."""
+    folder = contained_folder(ctx.manifest, entry)
+    if folder is not None:
+        return folder, ""
+    text = (
+        f"blocked: path: the folder of skill {clip(skill)} ({clip(entry.get('path'))}) is outside the skills root; "
+        "skills must live under the folder that holds skills.lock"
+    )
+    return None, refuse(ctx, "path", text, skill=skill, tool=tool)
+
+
+def skill_folder(manifest: Mapping[str, Any], entry: Mapping[str, Any]) -> Path:
+    """The skill's folder under the skills root; `SkillSpecError` when it is not contained (see `contained_folder`)."""
+    folder = contained_folder(manifest, entry)
+    if folder is None:
+        raise SkillSpecError(f"manifest skill path {entry.get('path')!r} is not a folder under the skills root")
+    return folder
 
 
 def _bundle_drift(folder: Path, entry: Mapping[str, Any]) -> str | None:

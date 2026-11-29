@@ -29,6 +29,7 @@ Usage::
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -825,14 +826,23 @@ class Agent:
                 from jamjet.model.seam import Model as _Seam  # noqa: PLC0415
 
                 seam = model if model is not None else _Seam(middleware=default_model_middleware(self.governance))
-                execution = await drive_run(
-                    client,
-                    exec_id,
-                    queues=list(DRIVE_QUEUES),
-                    model=seam,
-                    run_key=run_key,
-                    lease_secs=lease_secs,
-                )
+                # Agent Skills: the dispatch steps run here, in the process that built the agent,
+                # so the skills root defaults to its lock folder (JAMJET_SKILLS_ROOT still wins).
+                # A separate worker keeps JAMJET_SKILLS_ROOT or its cwd.
+                skills_root_ctx: Any = contextlib.nullcontext()
+                if self.skillset is not None:
+                    from jamjet.agentskills.tools import default_skills_root  # noqa: PLC0415
+
+                    skills_root_ctx = default_skills_root(self.skillset.lock.path.parent)
+                with skills_root_ctx:
+                    execution = await drive_run(
+                        client,
+                        exec_id,
+                        queues=list(DRIVE_QUEUES),
+                        model=seam,
+                        run_key=run_key,
+                        lease_secs=lease_secs,
+                    )
             else:
                 try:
                     execution = await self._poll_to_terminal(client, exec_id, runtime_url)
