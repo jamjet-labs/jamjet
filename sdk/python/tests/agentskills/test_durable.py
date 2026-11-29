@@ -270,6 +270,23 @@ async def test_dispatch_refuses_per_call_and_continues(project: Path, fresh_work
     assert CALLS == [("find_venues", "Lisbon")]
 
 
+@pytest.mark.parametrize("version", [2, 0, "1", 1.0, True, None, "missing"])
+async def test_manifest_of_another_version_fails_closed(
+    project: Path, fresh_worker: Callable[[], None], version: Any
+) -> None:
+    # A worker reads manifest version 1 only: a newer manifest's fields could otherwise be ignored.
+    agent = make_agent(project)
+    fresh_worker()
+    state = build_initial_state(agent, "Book a venue in Lisbon.")
+    if version == "missing":
+        del state["agentskills"]["version"]
+    else:
+        state["agentskills"]["version"] = version
+    with pytest.raises(ToolResolutionError, match="manifest version"):
+        await turn(state, call("c1", "send_deposit", amount=500))
+    assert CALLS == []
+
+
 async def test_unknown_skill_tool_not_resolvable(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fresh_worker: Callable[[], None]
 ) -> None:

@@ -22,7 +22,9 @@ Input keys (read with fallbacks so this is unit-testable without the engine):
 * ``assistant_content`` | ``last_model_output`` — the assistant content text
 * ``tools``                 — ``{name: "module:qualname"}`` map the compiler writes
 * ``agentskills``           — an agent with skills only: its frozen skill manifest
-  (``build_initial_state`` seeds it; the same copy is pinned in the IR)
+  (``build_initial_state`` seeds it; the same copy is pinned in the IR). A manifest
+  that is not an object, or whose ``version`` is not the integer 1, raises
+  :class:`ToolResolutionError` before any call runs
 * ``agentskills_events``    — an agent with skills only: the skill log of the
   run's earlier dispatch steps
 
@@ -135,10 +137,17 @@ async def _dispatch_with_skills(
     """The turn of an agent with skills: every call through the skill guard (see the module docstring)."""
     import jamjet.agentskills.tools  # noqa: F401, PLC0415 - registers load_skill and read_skill_file
     from jamjet.agentskills.dispatch import dispatch_skill_turn  # noqa: PLC0415
+    from jamjet.agentskills.skillset import MANIFEST_VERSION  # noqa: PLC0415
 
     if not isinstance(skills, dict):
         # Fail closed: a run whose manifest cannot be read does not run unguarded.
         raise ToolResolutionError(f"the run's agentskills manifest is not an object: {type(skills).__name__}")
+    version = skills.get("version")
+    if type(version) is not int or version != MANIFEST_VERSION:
+        # Fail closed too: a manifest of another version may hold rules this worker would not apply.
+        raise ToolResolutionError(
+            f"the run's agentskills manifest version is {version!r}; this worker reads version {MANIFEST_VERSION}"
+        )
     # The worker never takes the skills root from run state (see tools.skills_root).
     manifest = {key: value for key, value in skills.items() if key != "root"}
 
