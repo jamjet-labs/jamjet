@@ -63,9 +63,10 @@ async def execute_tool_calls(
     """Execute tool_calls on a model message; return tool result messages.
 
     With *skills* (the agent's frozen skill manifest) every call goes through the Agent Skills guard
-    and runs in a skill context; *messages* is the thread the model saw, already ending with *msg*,
-    and *run_id* names the run's script output folder. See ``jamjet.agentskills.dispatch``. Without
-    *skills* the other keywords are ignored and nothing changes.
+    and runs in a skill context; *messages* is the thread the model saw, already ending with *msg*
+    (with *messages* None the guard sees only this turn and the earlier ``load_skill`` entries of
+    *tool_calls_log*), and *run_id* names the run's script output folder. See
+    ``jamjet.agentskills.dispatch``. Without *skills* the other keywords are ignored and nothing changes.
     """
     if skills is not None:
         from jamjet.agentskills.dispatch import dispatch_skill_turn  # noqa: PLC0415 - only agents with skills

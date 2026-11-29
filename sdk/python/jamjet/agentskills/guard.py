@@ -6,22 +6,28 @@ Two sets are read from the messages the model has seen, only from `load_skill` r
 other tool returned, so script output or file text cannot switch a skill on; an id shared by several
 calls or results never grants, see `_load_results`):
 
-- `attempted_skills`: every skill with such a result, whatever it says. It NARROWS the agent's tools,
-  so it fails closed: a refused, failed or rewritten load still narrows.
+- `attempted_skills`: every skill with such a result, whatever it says, plus every skill named by a
+  `load_skill` call whose id is not clean (empty, not a string, or shared by several calls of its
+  turn), with or without a result. It NARROWS the agent's tools, so it fails closed: a refused, failed
+  or rewritten load still narrows.
 - `granted_skills` (also `active_skills`): only results that start with the header line
   `[skill <name>@<manifest hash> loaded]`, which `load_skill` writes only when it served the verified
   body. It UNLOCKS the skill's files and scripts, so it fails closed the other way: an error text, a
   dispatch-layer "unknown tool", a refusal, or a header for another hash grants nothing.
 
 The rule behind both is the spec's "a skill is active while its body is in the model's context".
+Narrowing is run-scoped: `SkillContext.earlier_loads` adds the skills the run tried to load in an
+earlier thread (a strategy phase with its own messages), so a later phase stays narrowed. Granting
+is per thread: a later phase must load the skill again to read its files or run its scripts.
 
 `guard_call` applies the rules, in this order:
 
 1. `load_skill` is always allowed (it checks the skill name and the bytes itself);
 2. `read_skill_file` and a script tool need their own skill granted (`not-loaded`);
 3. a `skill__` name that is not a script in the manifest is refused (`out-of-cap`);
-4. any other tool, while one or more skills are attempted, must be in the union of those skills' cap
-   `tools` or in the base tools (`out-of-cap`). With no load attempted every agent tool is allowed.
+4. any other tool, while one or more skills are attempted (in these messages or earlier in the run),
+   must be in the union of those skills' cap `tools` or in the base tools (`out-of-cap`). With no load
+   attempted every agent tool is allowed.
 
 A refusal is returned as text starting "blocked: " and recorded as a `skill_refusal` event. Nothing
 here raises: a guard that fails for an unexpected reason refuses.
@@ -315,7 +321,9 @@ def _guard(name: str, args: Any, ctx: SkillContext) -> str | None:
     if not isinstance(name, str) or name.startswith(SCRIPT_TOOL_PREFIX):
         text = f"blocked: out-of-cap: {clip(name)} is not a script this agent may run"
         return refuse(ctx, "out-of-cap", text, skill=None, tool=name)
-    active = attempted_skills(ctx.messages, manifest)  # narrowing fails closed: any load attempt counts
+    # Narrowing fails closed: any load attempt counts, in this thread or earlier in the run.
+    attempted = set(attempted_skills(ctx.messages, manifest)) | set(ctx.earlier_loads)
+    active = [skill for skill in skill_entries(manifest) if skill in attempted]
     if not active or name in allowed_tools(manifest, active):
         return None
     which = f"skill {active[0]} is" if len(active) == 1 else f"skills {', '.join(active)} are"

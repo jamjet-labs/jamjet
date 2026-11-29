@@ -11,9 +11,13 @@ skills. For each turn:
    the call objects, or, when they refuse, by putting an OpenAI-shaped dict copy of the message in
    its place at the end of `messages`. The tool results use the same ids.
 2. Per call, in order: the guard sees the messages the model will see next, so the history, this
-   assistant message and the results of the earlier calls of this turn (R18). It refuses with
-   `"blocked: ..."`; an allowed skill tool runs inside `use_context`; an agent tool runs as it does
-   without skills (its own exceptions still reach the caller) and never sees the skill context.
+   assistant message and the results of the earlier calls of this turn (R18). It also sees the
+   skills the run tried to load before, read from `tool_calls_log` (an entry for `load_skill` whose
+   `input` names a skill of this agent). Those narrow the agent tools even when this thread never held
+   the load, as in a later phase of plan-and-execute, critic, reflection, consensus or debate (R40);
+   they unlock no files or scripts. It refuses with `"blocked: ..."`; an allowed skill tool runs
+   inside `use_context`; an agent tool runs as it does without skills (its own exceptions still reach
+   the caller) and never sees the skill context.
 3. A skill tool never raises: arguments that are not a JSON object, or that do not bind to the
    tool's parameters, are refused as `bad-arguments` (R19); any other exception becomes an
    `"error: ..."` text.
@@ -45,6 +49,7 @@ from jamjet.agentskills.guard import (
     guard_call,
     refuse,
     script_owner,
+    skill_entries,
 )
 from jamjet.agentskills.runner import ScriptRunner, SubprocessRunner
 
@@ -72,7 +77,11 @@ async def dispatch_skill_turn(
 ) -> list[dict[str, Any]]:
     """Run the tool calls of assistant message `msg` under the skill guard; return the tool result messages.
 
-    `messages` is the strategy's thread, ending with `msg` (it is appended there if it does not).
+    `messages` is the strategy's thread, ending with `msg`. When it does not end with `msg`, the guard
+    sees `messages` plus `msg`, but `msg` is not appended to `messages`. With `messages` None the guard
+    sees only this turn (`msg` and the results of its earlier calls) and the earlier loads in
+    `tool_calls_log`. `tool_calls_log` is the run's log: the entries this turn adds are appended to it,
+    and the `load_skill` entries already in it narrow the agent tools (see the module docstring).
     """
     calls = _tool_calls(msg)
     history = messages if messages is not None else []
@@ -212,6 +221,7 @@ async def _one_call(
         events=[],
         runner=runner,
         tool_name=name if isinstance(name, str) else "",
+        earlier_loads=logged_loads(tool_calls_log, manifest),
     )
     try:
         active = active_tags(view, manifest)
@@ -268,6 +278,24 @@ async def _one_call(
     except Exception as exc:  # noqa: BLE001 - a skill tool never raises into the run
         output = f"error: the skill tool failed: {type(exc).__name__}: {exc}"
     return log(args, output)
+
+
+def logged_loads(tool_calls_log: Any, manifest: Mapping[str, Any]) -> frozenset[str]:
+    """The skills of `manifest` named by a `load_skill` entry of the run log: tried earlier in the run.
+
+    The log is the run's own record (the guard and the tools append to it), not text the model
+    wrote. Any such entry counts, whatever its result, so narrowing fails closed. Never raises.
+    """
+    known = skill_entries(manifest)
+    found: set[str] = set()
+    for entry in tool_calls_log if isinstance(tool_calls_log, list) else ():
+        if not isinstance(entry, Mapping) or entry.get("tool") != LOAD_SKILL:
+            continue
+        args = entry.get("input")
+        name = args.get("name") if isinstance(args, Mapping) else None
+        if isinstance(name, str) and name in known:
+            found.add(name)
+    return frozenset(found)
 
 
 def _parse_arguments(arguments: Any) -> tuple[dict[str, Any] | None, str | None]:

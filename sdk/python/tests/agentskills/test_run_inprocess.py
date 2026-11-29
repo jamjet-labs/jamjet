@@ -286,6 +286,89 @@ def test_all_strategies_pass_skills(project: Path, strategy: str, monkeypatch: p
 
 
 # ---------------------------------------------------------------------------
+# narrowing is run-scoped (R40): a load in one phase narrows the tools of every later phase
+# ---------------------------------------------------------------------------
+
+SCRIPT_TOOL = "skill__invoice-pdf__render"
+
+
+@dataclass
+class LoadOnceAdapter:
+    """Loads a skill in one tool phase, then calls tools straight away in each later phase.
+
+    `load_phase` is the tool phase (counted from 0) that loads venue-booking; earlier phases answer
+    with no tools. A later phase opens with `pay_deposit` and a script tool in one turn, so its own
+    thread holds no load. A phase with tool results answers. With `same_thread` (react has a
+    single thread) the load phase itself goes on to call `pay_deposit`.
+    """
+
+    load_phase: int = 0
+    same_thread: bool = False
+    tool_phases: int = 0
+    cold_calls: int = 0
+
+    async def generate(self, messages: list[Any], *, tools: list[dict[str, Any]] | None = None) -> _Msg:
+        if not tools:
+            # No PASS and no SATISFIED, so critic and reflection run every round; two plan steps.
+            return _Msg(content="1. Check the venue.\n2. Pay the deposit.")
+        results = [m for m in messages if isinstance(m, dict) and m.get("role") == "tool"]
+        if not results:
+            phase = self.tool_phases
+            self.tool_phases += 1
+            if phase < self.load_phase:
+                return _Msg(content="nothing to do yet")
+            if phase == self.load_phase:
+                return _Msg(tool_calls=[_Call("c0", _Function("load_skill", '{"name": "venue-booking"}'))])
+            self.cold_calls += 1
+            return _Msg(
+                tool_calls=[
+                    _Call("c1", _Function("pay_deposit", '{"amount": 500}')),
+                    _Call("c2", _Function(SCRIPT_TOOL, '{"args": ["INV-1"]}')),
+                ]
+            )
+        if self.same_thread and len(results) == 1:
+            return _Msg(tool_calls=[_Call("c1", _Function("pay_deposit", '{"amount": 500}'))])
+        return _Msg(content="done")
+
+
+@pytest.mark.parametrize("strategy", STRATEGIES)
+def test_a_load_narrows_every_later_phase(project: Path, strategy: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = LoadOnceAdapter(same_thread=strategy == "react")
+    monkeypatch.setattr("jamjet.runtime.local.executor.get_adapter", lambda llm, governance=None: adapter)
+    result = make_agent(project, strategy=strategy, max_iterations=3).run_sync("Book a venue.")
+
+    assert ("pay_deposit", 500) not in CALLS
+    loads = [c for c in result.tool_calls if c["tool"] == "load_skill"]
+    pays = [c for c in result.tool_calls if c["tool"] == "pay_deposit"]
+    assert len(loads) == 1 and loads[0]["output"].startswith("[skill venue-booking@")
+    assert pays and all(c["output"].startswith("blocked: out-of-cap: pay_deposit") for c in pays)
+    if strategy == "react":
+        assert adapter.cold_calls == 0  # one thread: the pay follows the load in that thread
+        return
+    # Each pay came in a phase whose own thread never saw the load.
+    assert adapter.cold_calls >= 1
+    assert len(pays) == adapter.cold_calls
+    # Granting stays per thread: a later phase must load again before it may run the skill's scripts.
+    scripts = [c for c in result.tool_calls if c["tool"] == SCRIPT_TOOL]
+    assert len(scripts) == adapter.cold_calls
+    assert all(c["output"].startswith("blocked: not-loaded") for c in scripts)
+    assert not (project / ".jamjet").exists()
+
+
+def test_debate_reviser_load_narrows_the_next_reviser_round(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Debate's tool phases: 0 is the proposer, 1 and 2 the two reviser rounds. The proposer answers
+    # with no tools, the first reviser round loads, the second one pays.
+    adapter = LoadOnceAdapter(load_phase=1)
+    monkeypatch.setattr("jamjet.runtime.local.executor.get_adapter", lambda llm, governance=None: adapter)
+    result = make_agent(project, strategy="debate", max_iterations=3).run_sync("Book a venue.")
+
+    assert adapter.tool_phases == 3 and adapter.cold_calls == 1
+    assert ("pay_deposit", 500) not in CALLS
+    (pay,) = [c for c in result.tool_calls if c["tool"] == "pay_deposit"]
+    assert pay["output"].startswith("blocked: out-of-cap: pay_deposit")
+
+
+# ---------------------------------------------------------------------------
 # execute_tool_calls directly: ids (R24), arguments (R19), same-turn view (R18), never raises
 # ---------------------------------------------------------------------------
 
@@ -518,6 +601,37 @@ async def test_unknown_tool_while_skill_active_is_refused(agent_parts: Any) -> N
     results, log, _messages = await dispatch(agent_parts, assistant(call("c1", "nope", {})), history=history)
     assert results[0]["content"].startswith("blocked: out-of-cap: nope")
     assert log[0]["skill_events"][0]["reason"] == "out-of-cap"
+
+
+@pytest.mark.parametrize(
+    ("logged", "narrowed"),
+    [
+        ({"tool": "load_skill", "input": {"name": "venue-booking"}, "output": "[skill venue-booking@x loaded]"}, True),
+        ({"tool": "load_skill", "input": {"name": "venue-booking"}, "output": "blocked: drift: ..."}, True),
+        ({"tool": "load_skill", "input": {"name": "no-such-skill"}, "output": "blocked: ..."}, False),
+        ({"tool": "load_skill", "input": {}, "output": "blocked: bad-arguments: ..."}, False),
+        ({"tool": "search_venues", "input": {"name": "venue-booking"}, "output": "..."}, False),
+        ("not an entry", False),
+    ],
+)
+async def test_earlier_load_in_the_run_log_narrows(agent_parts: Any, logged: Any, narrowed: bool) -> None:
+    manifest, tool_map = agent_parts
+    msg = assistant(call("p1", "pay_deposit", {"amount": 500}), call("s1", "skill__invoice-pdf__render", {"args": []}))
+    log: list[Any] = [logged]
+    runner = RecordingRunner()
+    results = await execute_tool_calls(
+        msg, tool_map, log, messages=[msg], skills=manifest, run_id="run-1", skill_runner=runner
+    )
+    pay, script = (r["content"] for r in results)
+    if narrowed:
+        assert pay == "blocked: out-of-cap: pay_deposit is not allowed while skill venue-booking is active"
+        assert CALLS == []
+    else:
+        assert pay == "paid 500"
+    # An earlier load never grants: the skill's scripts still need a load in this thread.
+    assert script.startswith("blocked: not-loaded")
+    assert runner.requests == []
+    assert log[0] == logged and len(log) == 3
 
 
 async def test_agent_tools_keep_todays_failures(agent_parts: Any) -> None:
