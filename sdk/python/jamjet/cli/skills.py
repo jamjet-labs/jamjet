@@ -381,14 +381,14 @@ def _recorded_scan_line(scan: Mapping[str, Any]) -> str:
 
 
 def _ran_line(scan: Mapping[str, Any]) -> str:
-    files = _count(scan.get("files_scanned", 0), "file")
-    skipped = scan.get("skipped") or []
+    files = _count(_as_int(scan.get("files_scanned"), 0), "file")
+    skipped = _as_list(scan.get("skipped"))
     skipped_text = f" ({len(skipped)} skipped)" if skipped else ""
     by_severity: dict[str, int] = {}
     for finding in _real_findings(scan):
         severity = str(finding.get("severity", "unknown"))
-        by_severity[severity] = by_severity.get(severity, 0) + int(finding.get("count", 1))
-    omitted = int(scan.get("omitted", 0))
+        by_severity[severity] = by_severity.get(severity, 0) + _as_int(finding.get("count"), 1)
+    omitted = _as_int(scan.get("omitted"), 0)
     total = sum(by_severity.values()) + omitted
     if total == 0:
         return f"{files} scanned{skipped_text}, no findings"
@@ -399,14 +399,23 @@ def _ran_line(scan: Mapping[str, Any]) -> str:
 
 
 def _not_run_detail(scan: Mapping[str, Any]) -> str:
-    for finding in scan.get("findings") or []:
+    for finding in _as_list(scan.get("findings")):
         if isinstance(finding, Mapping) and finding.get("rule") == NOT_RUN:
             return str(finding.get("detail", "no detail"))
     return "no detail"
 
 
 def _real_findings(scan: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    return [f for f in scan.get("findings") or [] if isinstance(f, Mapping) and f.get("rule") != NOT_RUN]
+    return [f for f in _as_list(scan.get("findings")) if isinstance(f, Mapping) and f.get("rule") != NOT_RUN]
+
+
+def _as_list(value: Any) -> list[Any]:
+    """The scan summary comes from a lock file a person may have edited: anything that is not a list is empty."""
+    return value if isinstance(value, list) else []
+
+
+def _as_int(value: Any, default: int) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else default
 
 
 def _severity_key(item: tuple[str, int]) -> tuple[int, str]:

@@ -575,6 +575,8 @@ def test_show_reports_drift_without_failing(project: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "changed since it was locked" in result.output
     assert "scripts/render.py" in result.output
+    locked = json.loads(lock_file.read_text())["skills"]["alpha"]["hash"]
+    assert f"\n  hash: {locked}\n  current hash: sha256:" in result.output
 
 
 def test_show_marks_a_matching_lock(project: Path) -> None:
@@ -676,3 +678,72 @@ def test_lock_file_round_trips_through_the_library(project: Path) -> None:
     lock = SkillLock.load(lock_file)
     assert lock.entries["alpha"].path == "skills/alpha"
     assert "findings" in lock.entries["alpha"].scan
+
+
+def test_show_lists_frontmatter_keys_it_does_not_know(project: Path) -> None:
+    make_skill(project / "skills", "alpha", extra_frontmatter="custom-key: 1\nanother: x\n")
+    lock_file = project / "skills.lock"
+    assert invoke(*lock_args(project / "skills" / "alpha", lock_file)).exit_code == 0
+    result = invoke("skills", "show", "alpha", "--lock", lock_file)
+    assert result.exit_code == 0, result.output
+    assert "other frontmatter keys: another, custom-key" in result.output
+
+
+def test_lock_says_when_a_skill_moved(project: Path) -> None:
+    import shutil
+
+    alpha = make_skill(project / "skills", "alpha")
+    lock_file = project / "skills.lock"
+    assert invoke(*lock_args(alpha, lock_file)).exit_code == 0
+    moved = project / "skills" / "team" / "alpha"
+    moved.parent.mkdir()
+    shutil.move(str(alpha), str(moved))
+    result = invoke(*lock_args(moved, lock_file))
+    assert result.exit_code == 0, result.output
+    assert "unchanged" in result.output  # same bytes, new place
+    assert "moved: skills/alpha -> skills/team/alpha" in result.output
+    assert json.loads(lock_file.read_text())["skills"]["alpha"]["path"] == "skills/team/alpha"
+
+
+def edit_scan(lock_file: Path, scan: dict) -> None:
+    data = json.loads(lock_file.read_text())
+    data["skills"]["alpha"]["scan"] = scan
+    lock_file.write_text(json.dumps(data))
+
+
+def test_show_scan_line_counts_skipped_files_and_unlisted_findings(project: Path) -> None:
+    lock_file = show_project(project)
+    finding = {"rule": "RULE_X", "severity": "high", "where": "SKILL.md", "detector": "det", "count": 2}
+    edit_scan(
+        lock_file,
+        {
+            "ran": True,
+            "scanner": "demo 1.0",
+            "files_scanned": 2,
+            "skipped": ["logo.png"],
+            "findings": [finding],
+            "omitted": 5,
+        },
+    )
+    result = invoke("skills", "show", "alpha", "--lock", lock_file)
+    assert result.exit_code == 0, result.output
+    assert "demo 1.0, 2 files scanned (1 skipped), 7 findings (2 high, 5 not listed)" in result.output
+    assert "high RULE_X in SKILL.md (det) x2" in result.output
+
+
+def test_show_survives_a_hand_edited_scan_summary(project: Path) -> None:
+    lock_file = show_project(project)
+    edit_scan(
+        lock_file,
+        {
+            "ran": True,
+            "files_scanned": "many",
+            "skipped": 3,
+            "findings": [{"rule": "R", "severity": "medium", "where": "SKILL.md", "detector": "d", "count": "lots"}, 7],
+            "omitted": "some",
+        },
+    )
+    result = invoke("skills", "show", "alpha", "--lock", lock_file)
+    assert result.exit_code == 0, result.output
+    assert "Traceback" not in result.output
+    assert "1 finding (1 medium)" in result.output
