@@ -22,6 +22,7 @@ Welcome to the JamJet documentation. Use the table below to find what you need.
 | [Deployment](guides/deployment.md) | Running the server: SQLite, tokens, workers, Docker, environment variables |
 | [Security](guides/security.md) | Tokens, RBAC, tenant policy, secrets, signed audit log |
 | [Tool Sandboxing](guides/wasi-sandboxing.md) | What runs where, and how to contain workers |
+| [Agent Skills](adk/agent-skills.md) | SKILL.md folders in a Python `Agent`: lock, caps, audit (preview) |
 
 ---
 

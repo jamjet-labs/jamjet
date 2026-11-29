@@ -2,6 +2,64 @@
 
 ## Unreleased
 
+## 0.15.0 - 2026-11-30
+
+An `Agent` can load Agent Skills: `SKILL.md` folders in the agentskills.io format. The feature is a
+preview; the API and the lock format may change. See
+[docs/adk/agent-skills.md](../../docs/adk/agent-skills.md).
+
+### Added
+
+- **`Agent(skills=[...], skills_lock="skills.lock")`.** The instructions get one catalog line per
+  skill. The model gets `load_skill`, `read_skill_file` and one tool per exposed script,
+  `skill__<skill>__<script stem>`, which takes `args` and an optional `stdin`. An agent without
+  `skills=` is unchanged.
+- **`jamjet skills lock <folder>...`** checks each folder against the spec, hashes every file, runs
+  the guardrails scan and writes `skills.lock`. **`jamjet skills verify`** exits 1 when a skill
+  drifted and 2 when it cannot check. **`jamjet skills show <name> [--policy file]`** prints a
+  skill's files, hash, scan findings and effective cap.
+- **The lock is checked when the agent is built, and again before each load, file read and
+  script.** A skill that is not locked, or changed since, raises `SkillLockError`. Skill folders must
+  sit under the lock file's folder. Symlinks, files over 1 MB and skills over 10 MB are refused.
+- **Caps in `policy["skills"][name]`:** `tools`, `scripts` (default off), `env` and `timeout_s`
+  (1 to 600, default 60). `allowed-tools` in a skill is a request, never a grant.
+  `policy["skills_base_tools"]` lists agent tools that stay callable while a skill is active, and
+  `policy["skills_strict"]` refuses a skill that asks for more than its cap. Unknown keys and wrong
+  types raise `SkillCapError`.
+- **The active-skill rule.** While a skill is loaded, an agent tool outside the active caps and the
+  base tools returns `blocked: out-of-cap: ...` and the run goes on. A run-time skill decision never
+  raises; it returns a tool result starting `blocked: ` and records a refusal.
+- **`skill:<skill>/<stem>` and `skill:<skill>/*`** in `blocked_tools`, `require_approval_for` and
+  `approval_required=`. A pattern that names no skill or script raises `SkillCapError`. Approval on
+  a script works under `run_durable()`; `run()` refuses it with `ApprovalNotEnforceableError`, as
+  for every tool.
+- **Scripts run as a child process with no shell.** `.py` runs with the agent's Python, `.sh` with
+  `/bin/sh`, other files need the execute bit. The working folder is a fresh
+  `.jamjet/skill-outputs/<run id>/<call id>/`, the environment is cut to `PATH`, `LANG`, `LC_*`,
+  `HOME`, `TMPDIR`, `SKILL_DIR`, `PYTHONDONTWRITEBYTECODE` and the cap's `env`, stdin is closed
+  unless given, a timeout kills the process group, and stdout and stderr are each cut at 64 KB.
+  Output files are listed on `result.skill_outputs`.
+- **`run_durable()` carries the skills.** File hashes are pinned in the compiled workflow and each
+  worker checks its own copy before each use. Workers find skills under `JAMJET_SKILLS_ROOT` or
+  their working folder; `drive=True` uses the lock file's folder.
+- **Audit entries `skill_load`, `skill_file_read`, `skill_script` and `skill_refusal`** in the
+  agent's audit chain, and `active_skills` on tool calls made while a skill was active.
+  `AuditAction.metadata` holds the event; an entry without it hashes as before.
+- **The guardrails scan, a signal and not a gate.** `pip install "jamjet[skills]"` adds
+  `jamjet-guardrails>=0.5.0`. By default findings are recorded. `policy["skills_scan"] = "block"`
+  refuses on a high finding, and raises `SkillCapError` at build when the scanner is not installed.
+  The scan does not detect plain-English instructions.
+
+### Known limits
+
+- **Scripts are not isolated.** Scripts run as your user with your file and network access; JamJet
+  controls whether they run, not what they reach.
+- **The execute bit is not hashed.** Making a locked file in `scripts/` executable can add a script
+  tool without drift.
+- **JamJet does not install a skill's dependencies.** A script can import what the agent's Python
+  environment has.
+- **macOS and Linux only** for scripts.
+
 ## 0.14.0 - 2026-11-24
 
 ### Added

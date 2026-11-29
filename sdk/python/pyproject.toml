@@ -13,7 +13,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jamjet"
-version = "0.14.0"
+version = "0.15.0"
 description = "JamJet — open-source safety layer for AI agents. Block unsafe tool calls, require approval, enforce budgets, audit, replay."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -104,6 +104,8 @@ jamjet-cloud = "jamjet.cloud.cli:main"
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+# Public Agent Skills copied byte-for-byte from upstream; the interop tests pin their hashes.
+extend-exclude = ["tests/agentskills/fixtures/public"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "N", "ANN"]
