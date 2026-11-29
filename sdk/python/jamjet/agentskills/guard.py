@@ -2,8 +2,9 @@
 The active-skill guard: which tool calls a run may make while skills are loaded.
 
 Two sets are read from the messages the model has seen, only from `load_skill` results matched by
-`tool_call_id` to an assistant `load_skill` call naming a skill of this agent (never from what some
-other tool returned, so script output or file text cannot switch a skill on):
+`tool_call_id` to one assistant `load_skill` call naming a skill of this agent (never from what some
+other tool returned, so script output or file text cannot switch a skill on; an id shared by several
+calls or results never grants, see `_load_results`):
 
 - `attempted_skills`: every skill with such a result, whatever it says. It NARROWS the agent's tools,
   so it fails closed: a refused, failed or rewritten load still narrows.
@@ -128,47 +129,68 @@ def _str_items(value: Any) -> list[str]:
 # ---------------------------------------------------------------------------------------------
 
 
-def _load_results(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> list[tuple[str, Any]]:
-    """`(skill, content)` of every `load_skill` result in `messages` matched to its assistant call.
+def _load_results(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> tuple[set[str], set[str]]:
+    """`(attempted, granted)` skill names from the `load_skill` calls and results in `messages`.
 
     Messages are OpenAI-shaped, as dicts or as provider objects (the in-process path keeps the
     assistant message the provider returned; one with no `role` that carries `tool_calls` counts as the
-    model's turn). A tool result counts only when it answers an assistant `load_skill` call (matched by
-    `tool_call_id`) naming a skill of this agent. A malformed message is skipped.
+    model's turn). Only an assistant `load_skill` call naming a skill of this agent counts. A tool
+    result belongs to the call with its `tool_call_id` in the latest assistant turn that used that id.
+
+    A grant is tied to one call, not just to an id. So an id that is empty or not a string, appears on
+    more than one call of its assistant turn, or receives more than one tool result NEVER grants:
+    another tool's output could otherwise stand in for the load result. Such an id still counts as
+    attempted when any call carrying it is a `load_skill` for a known skill, so narrowing fails closed.
+    A clean load call counts as attempted once it has a result, and grants when that one result
+    carries the load header. A malformed message is skipped.
     """
     known = skill_entries(manifest)
-    pending: dict[str, str] = {}  # tool call id -> skill name, for load_skill calls not yet answered
-    results: list[tuple[str, Any]] = []
+    attempted: set[str] = set()
+    loads: dict[tuple[int, str], str] = {}  # (turn, id) -> skill, for clean load_skill calls
+    owner: dict[str, int] = {}  # id -> the latest assistant turn that used it
+    results: dict[tuple[int, str], list[Any]] = {}
+    turn = 0
     for message in messages if isinstance(messages, (list, tuple)) else ():
         role = _field(message, "role")
         calls = _field(message, "tool_calls")
         if role == "tool":
             call_id = _field(message, "tool_call_id")
-            skill = pending.pop(call_id, None) if isinstance(call_id, str) else None
-            if skill is not None:
-                results.append((skill, _field(message, "content")))
+            if isinstance(call_id, str) and call_id in owner:
+                results.setdefault((owner[call_id], call_id), []).append(_field(message, "content"))
         elif role in ("assistant", None) and isinstance(calls, (list, tuple)):
-            for call in calls:
-                call_id, name, arguments = _call_parts(call)
-                if not isinstance(call_id, str):
-                    continue
+            turn += 1
+            parts = [_call_parts(call) for call in calls]
+            ids = [call_id for call_id, _name, _arguments in parts]
+            for call_id, name, arguments in parts:
                 skill = _skill_argument(arguments) if name == LOAD_SKILL else None
-                if isinstance(skill, str) and skill in known:
-                    pending[call_id] = skill
-                else:  # a reused id now names another call
-                    pending.pop(call_id, None)
-    return results
+                if skill not in known:
+                    skill = None
+                clean = isinstance(call_id, str) and call_id != "" and ids.count(call_id) == 1
+                if skill is not None and not clean:
+                    attempted.add(skill)
+                if isinstance(call_id, str):
+                    owner[call_id] = turn
+                    if skill is not None and clean:
+                        loads[(turn, call_id)] = skill
+    granted: set[str] = set()
+    for key, skill in loads.items():
+        answers = results.get(key, [])
+        if answers:
+            attempted.add(skill)
+        if len(answers) == 1 and _grants(answers[0], manifest, skill):
+            granted.add(skill)
+    return attempted, granted
 
 
 def attempted_skills(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> list[str]:
-    """Skills with any matched `load_skill` result, in manifest order. Used to narrow agent tools."""
-    seen = {skill for skill, _content in _load_results(messages, manifest)}
-    return [name for name in skill_entries(manifest) if name in seen]
+    """Skills with a `load_skill` attempt (see `_load_results`), in manifest order. Used to narrow agent tools."""
+    attempted, _granted = _load_results(messages, manifest)
+    return [name for name in skill_entries(manifest) if name in attempted]
 
 
 def granted_skills(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> list[str]:
-    """Skills whose verified body was served (the load header is present), in manifest order."""
-    granted = {skill for skill, content in _load_results(messages, manifest) if _grants(content, manifest, skill)}
+    """Skills whose verified body was served to one unambiguous load call, in manifest order."""
+    _attempted, granted = _load_results(messages, manifest)
     return [name for name in skill_entries(manifest) if name in granted]
 
 

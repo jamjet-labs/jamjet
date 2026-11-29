@@ -741,6 +741,96 @@ async def test_blocked_load_skill_narrows_but_unlocks_nothing(project: Path, man
     assert active_tags(messages, manifest) == []
 
 
+def _turn(*calls: tuple[str, str, dict[str, Any]]) -> dict[str, Any]:
+    """One assistant turn with `(id, tool name, arguments)` calls."""
+    return {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
+            for call_id, name, arguments in calls
+        ],
+    }
+
+
+def _result(call_id: str, content: str) -> dict[str, Any]:
+    return {"role": "tool", "tool_call_id": call_id, "content": content}
+
+
+def test_shared_id_other_tool_cannot_stand_in_for_load(manifest: dict[str, Any]) -> None:
+    # Case A: another call in the turn shares the load's id and its output carries the header.
+    messages = [
+        _turn(("X", "search_venues", {"city": "Pune"}), ("X", "load_skill", {"name": "invoice-pdf"})),
+        _result("X", loaded(manifest, "invoice-pdf")),
+        _result("X", "Error: unknown tool 'load_skill'"),
+    ]
+    ctx = make_ctx(manifest, messages)
+    assert active_skills(messages, manifest) == []
+    assert attempted_skills(messages, manifest) == ["invoice-pdf"]
+    assert guard_call("skill__invoice-pdf__render", {"args": []}, ctx) is not None
+    assert guard_call("pay_deposit", {}, ctx) is not None  # still narrowed
+
+
+def test_shared_id_with_one_result_never_grants(manifest: dict[str, Any]) -> None:
+    # Two calls share the id and only one result arrives: it may be either call's, so it grants nothing.
+    messages = [
+        _turn(("X", "search_venues", {"city": "Pune"}), ("X", "load_skill", {"name": "invoice-pdf"})),
+        _result("X", loaded(manifest, "invoice-pdf")),
+    ]
+    assert active_skills(messages, manifest) == []
+    assert attempted_skills(messages, manifest) == ["invoice-pdf"]
+
+
+def test_shared_id_load_first_still_narrows(manifest: dict[str, Any]) -> None:
+    # Case B: same ids, load_skill first. The load really ran, so agent tools stay narrowed.
+    messages = [
+        _turn(("X", "load_skill", {"name": "invoice-pdf"}), ("X", "search_venues", {"city": "Pune"})),
+        _result("X", loaded(manifest, "invoice-pdf")),
+        _result("X", "venues in Pune"),
+    ]
+    ctx = make_ctx(manifest, messages)
+    assert attempted_skills(messages, manifest) == ["invoice-pdf"]
+    assert active_skills(messages, manifest) == []
+    assert guard_call("pay_deposit", {}, ctx) is not None
+    assert guard_call("skill__invoice-pdf__render", {"args": []}, ctx) is not None
+
+
+@pytest.mark.parametrize("shared", [True, False], ids=["every-call-empty", "single-call-empty"])
+def test_empty_call_id_never_grants(manifest: dict[str, Any], shared: bool) -> None:
+    # Case C: a sidecar that defaults a missing id to "" gives every call in a turn the same id.
+    calls = [("", "load_skill", {"name": "invoice-pdf"})]
+    if shared:
+        calls.insert(0, ("", "search_venues", {"city": "Pune"}))
+    messages = [_turn(*calls), _result("", loaded(manifest, "invoice-pdf"))]
+    if shared:
+        messages.append(_result("", "Error: unknown tool 'load_skill'"))
+    ctx = make_ctx(manifest, messages)
+    assert active_skills(messages, manifest) == []
+    assert attempted_skills(messages, manifest) == ["invoice-pdf"]
+    assert guard_call("read_skill_file", {"name": "invoice-pdf", "path": "SKILL.md"}, ctx) is not None
+    assert guard_call("pay_deposit", {}, ctx) is not None
+
+
+@pytest.mark.parametrize("header_first", [True, False])
+def test_id_with_two_results_never_grants(manifest: dict[str, Any], header_first: bool) -> None:
+    answers = [_result("X", loaded(manifest, "invoice-pdf")), _result("X", "Error: unknown tool 'load_skill'")]
+    messages = [_turn(("X", "load_skill", {"name": "invoice-pdf"})), *(answers if header_first else answers[::-1])]
+    assert active_skills(messages, manifest) == []
+    assert attempted_skills(messages, manifest) == ["invoice-pdf"]
+
+
+def test_clean_ids_still_grant_across_turns(manifest: dict[str, Any]) -> None:
+    # Distinct ids in one turn, and an id reused in a LATER turn, are fine.
+    messages = [
+        _turn(("A", "search_venues", {"city": "Pune"}), ("B", "load_skill", {"name": "invoice-pdf"})),
+        _result("A", "venues in Pune"),
+        _result("B", loaded(manifest, "invoice-pdf")),
+        _turn(("A", "load_skill", {"name": "venue-contracts"})),
+        _result("A", loaded(manifest, "venue-contracts")),
+    ]
+    assert active_skills(messages, manifest) == ["invoice-pdf", "venue-contracts"]
+
+
 async def test_load_skill_error_result_not_granted(manifest: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*_a: Any, **_k: Any) -> str:
         raise RuntimeError("bug")
