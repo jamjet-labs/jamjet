@@ -11,9 +11,10 @@ entry's. There is no unlocked mode.
 
 Reading is strict, so the v1 format cannot widen by accident: `hash` is `sha256:` and 64 lowercase
 hex digits; each `files` value is 64 lowercase hex digits and each key a relative posix path with no
-empty, `.` or `..` part; `path` is `.` or such a path too, so it stays inside the lock file's folder.
-No path may hold a NUL. Anything else raises `SkillLockError`. `lock_skill` refuses a folder outside
-the lock file's folder, so it never writes an entry `load` would refuse.
+empty, `.` or `..` part; `path` is `.` or such a path too, with no backslash or drive, so it stays
+inside the lock file's folder. No path may hold a NUL. Anything else raises `SkillLockError`.
+`lock_skill` refuses a folder outside the lock file's folder (compared as real paths when the plain
+ones disagree), so it never writes an entry `load` would refuse.
 """
 
 from __future__ import annotations
@@ -158,7 +159,12 @@ class SkillLock:
         except ValueError:  # Windows: a different drive has no relative path
             raise SkillLockError(f"{folder}: must be on the same drive as {self.path}") from None
         posix = Path(rel).as_posix()
-        if not _inside_path(posix):
+        if not _entry_path(posix):
+            # The same folder named through a symlink on one side (as /tmp is on macOS): the relation
+            # `_check_under_lock` checks is between real paths, so record it that way.
+            real = os.path.relpath(os.path.realpath(folder), os.path.realpath(self.path.parent))
+            posix = Path(real).as_posix()
+        if not _entry_path(posix):
             raise SkillLockError(
                 f"{folder}: a locked skill folder must be inside {self.path.parent}, "
                 "the folder that holds the lock file"
@@ -211,10 +217,10 @@ def _parse_entries(text: str, where: Path) -> dict[str, LockEntry]:
         if not isinstance(raw, dict):
             raise SkillLockError(f"{where}: skill {name!r} must be an object")
         path = _field(raw, "path", str, name, where)
-        if not _inside_path(path):
+        if not _entry_path(path):
             raise SkillLockError(
                 f"{where}: skill {name!r}: path {path!r} must be a relative posix path inside the lock file's folder "
-                "(no '..', no empty or '.' parts)"
+                "(no '..', no empty or '.' parts, no backslash or drive)"
             )
         bundle_hash = _field(raw, "hash", str, name, where)
         if not _HASH_RE.fullmatch(bundle_hash):
@@ -249,6 +255,11 @@ def _files(value: dict[str, Any], name: str, where: Path) -> dict[str, str]:
         if not _DIGEST_RE.fullmatch(digest):
             raise SkillLockError(f"{where}: skill {name!r}: files value for {rel!r} must be 64 lowercase hex digits")
     return dict(value)
+
+
+def _entry_path(path: str) -> bool:
+    """A skill folder's `path`: `_inside_path`, and no backslash or drive, which Windows would read as a way out."""
+    return _inside_path(path) and "\\" not in path and not re.match(r"[A-Za-z]:", path)
 
 
 def _inside_path(path: str) -> bool:

@@ -174,6 +174,9 @@ def test_load_accepts_a_well_formed_entry(tmp_path: Path) -> None:
         ({"path": "skills//a"}, "path"),
         ({"path": "./skills/a"}, "path"),
         ({"path": "skills/a\u0000"}, "path"),
+        ({"path": "..\\elsewhere\\a"}, "path"),  # a Windows-style escape
+        ({"path": "skills\\a"}, "path"),
+        ({"path": "C:/skills/a"}, "path"),
     ],
 )
 def test_load_rejects_entries_that_break_the_v1_format(tmp_path: Path, changes: dict, needle: str) -> None:

@@ -320,6 +320,19 @@ def test_lock_escapes_terminal_control_characters_in_file_names(project: Path) -
     assert "\\x1b" in result.output
 
 
+def test_lock_through_a_symlinked_lock_folder(tmp_path: Path) -> None:
+    # The lock file named through a link (as /tmp is on macOS), the skill by its real path: the
+    # folder is inside the lock file's folder, so it locks, with a path relative to that folder.
+    real = tmp_path / "real"
+    make_skill(real / "skills", "alpha")
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    result = invoke("skills", "lock", real / "skills" / "alpha", "--lock", link / "skills.lock")
+    assert result.exit_code == 0, result.output
+    assert json.loads((real / "skills.lock").read_text())["skills"]["alpha"]["path"] == "skills/alpha"
+    assert invoke("skills", "verify", "--lock", link / "skills.lock").exit_code == 0
+
+
 def test_lock_paths_resolve_from_any_cwd(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     alpha = make_skill(project / "skills", "alpha")
     lock_file = project / "skills.lock"
