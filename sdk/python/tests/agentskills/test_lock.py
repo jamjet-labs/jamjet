@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -123,6 +124,30 @@ def test_load_rejects_bad_lock_files(tmp_path: Path, text: str, needle: str) -> 
     with pytest.raises(SkillLockError, match=needle) as err:
         SkillLock.load(path)
     assert str(path) in str(err.value)
+
+
+def test_load_in_an_unreadable_folder_is_a_lock_error_not_a_permission_error(tmp_path: Path) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "skills.lock").write_text('{"version": 1, "skills": {}}')
+    locked.chmod(0)
+    try:
+        try:
+            os.stat(locked / "skills.lock")
+        except PermissionError:
+            pass
+        else:  # root, or a filesystem that ignores modes
+            pytest.skip("chmod 000 has no effect here")
+        with pytest.raises(SkillLockError, match="cannot read lock file") as err:
+            SkillLock.load(locked / "skills.lock")
+        assert str(locked / "skills.lock") in str(err.value)
+    finally:
+        locked.chmod(0o755)
+
+
+def test_load_when_a_parent_is_a_file_is_an_empty_lock(tmp_path: Path) -> None:
+    (tmp_path / "not-a-dir").write_text("x")
+    assert SkillLock.load(tmp_path / "not-a-dir" / "skills.lock").entries == {}
 
 
 def test_load_rejects_a_lock_that_is_a_directory(tmp_path: Path) -> None:

@@ -51,7 +51,13 @@ def canonical_hash(records: Iterable[tuple[str, int, str]]) -> str:
 def bundle_of(folder: Path) -> Bundle:
     """Hash every file under `folder`. Raises `SkillLockError` for a symlink, a special file or a cap breach."""
     root = Path(os.path.abspath(folder))
-    if not root.is_dir():
+    try:
+        is_dir = stat.S_ISDIR(os.stat(root).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        is_dir = False
+    except OSError as exc:  # for example PermissionError on a parent folder
+        raise SkillSpecError(f"{root}: cannot read skill folder: {exc}") from exc
+    if not is_dir:
         raise SkillSpecError(f"{root}: skill folder not found")
 
     listed = _list_files(root)

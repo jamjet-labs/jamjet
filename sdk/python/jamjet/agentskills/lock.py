@@ -70,10 +70,10 @@ class SkillLock:
     def load(cls, path: Path) -> SkillLock:
         """Read a lock file. A missing file is an empty lock; a malformed one raises `SkillLockError`."""
         lock_path = Path(os.path.abspath(path))
-        if not lock_path.exists():
-            return cls(lock_path, {})
         try:
             text = lock_path.read_text(encoding="utf-8")
+        except (FileNotFoundError, NotADirectoryError):
+            return cls(lock_path, {})
         except (OSError, UnicodeDecodeError) as exc:
             raise SkillLockError(f"{lock_path}: cannot read lock file: {exc}") from exc
         return cls(lock_path, _parse_entries(text, lock_path))

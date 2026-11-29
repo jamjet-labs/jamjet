@@ -322,6 +322,25 @@ def test_oserror_while_reading_becomes_lock_error(tmp_path: Path) -> None:
         (folder / "locked.txt").chmod(0o644)
 
 
+def test_unreadable_parent_folder_is_a_skill_error_not_a_permission_error(tmp_path: Path) -> None:
+    locked = tmp_path / "locked"
+    write_files(locked, {"skill/SKILL.md": "x"})
+    locked.chmod(0)
+    try:
+        try:
+            os.stat(locked / "skill")
+        except PermissionError:
+            pass
+        else:  # root, or a filesystem that ignores modes
+            pytest.skip("chmod 000 has no effect here")
+        with pytest.raises(SkillError, match="cannot read skill folder") as err:
+            bundle_of(locked / "skill")
+        assert not isinstance(err.value, PermissionError)
+        assert str(locked / "skill") in str(err.value)
+    finally:
+        locked.chmod(0o755)
+
+
 def test_bundle_errors_are_skill_errors(tmp_path: Path) -> None:
     folder = write_files(tmp_path / "skill", {"SKILL.md": "x"})
     (folder / "big.bin").write_bytes(b"\0" * (MAX_FILE_BYTES + 1))
