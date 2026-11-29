@@ -1,0 +1,30 @@
+model: scripted (no API key)
+Claimed id=<uuid> node=__model_0__ exec=exec_<id>
+Completed id=<uuid> node=__model_0__ <n>ms
+Claimed id=<uuid> node=__tools_0__ exec=exec_<id>
+Completed id=<uuid> node=__tools_0__ <n>ms
+Claimed id=<uuid> node=__model_1__ exec=exec_<id>
+Completed id=<uuid> node=__model_1__ <n>ms
+Claimed id=<uuid> node=__tools_1__ exec=exec_<id>
+Completed id=<uuid> node=__tools_1__ <n>ms
+Claimed id=<uuid> node=__model_2__ exec=exec_<id>
+Completed id=<uuid> node=__model_2__ <n>ms
+waiting for approval: exec_<id>
+stand-in: alex approved skill__release-notes__format_notes
+Claimed id=<uuid> node=__tools_2__ exec=exec_<id>
+Completed id=<uuid> node=__tools_2__ <n>ms
+Claimed id=<uuid> node=__model_3__ exec=exec_<id>
+Completed id=<uuid> node=__model_3__ <n>ms
+The 1.4 notes are in notes.md. They list 3 changes.
+called load_skill
+called read_changes
+called skill__release-notes__format_notes
+wrote notes.md (80 bytes) in .jamjet/skill-outputs/exec_<id>/call_2_0
+audit:
+  tool_call allow load_skill
+  skill_load allow load_skill
+  tool_call allow read_changes
+  tool_call allow skill__release-notes__format_notes
+  skill_script allow skill__release-notes__format_notes
+  agent_turn allow None
+chain verifies

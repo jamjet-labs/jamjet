@@ -1,0 +1,11 @@
+# Keeps the code short enough for a phone screen.
+extend = "../../sdk/python/pyproject.toml"
+line-length = 72
+
+[lint.isort]
+known-first-party = [
+    "agent",
+    "booking_tools",
+    "notes_tools",
+    "stand_in_engine",
+]

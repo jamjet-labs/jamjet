@@ -1,0 +1,21 @@
+{
+  "skills": {
+    "title-check": {
+      "files": {
+        "SKILL.md": "9d692c68f16bedaf9b231033d102c9b4e38aefc7bd3c67dff082f90306ff711d",
+        "scripts/check_title.py": "2a8e95ddb7fec32520b62e820072d496563a84d9567da5100c1985c6ab167db4"
+      },
+      "hash": "sha256:cf8f07efb5e488c84cf3223b44d60d0f4f796fc8ddc262434d95e2fab3c56616",
+      "locked_at": "2026-11-29T21:14:03Z",
+      "path": "skills/title-check",
+      "scan": {
+        "files_scanned": 2,
+        "findings": [],
+        "ran": true,
+        "scanner": "jamjet-guardrails 0.5.0",
+        "skipped": []
+      }
+    }
+  },
+  "version": 1
+}

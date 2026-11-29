@@ -1,0 +1,14 @@
+# A scripted model: it loads the skill, runs its script on the
+# title, then answers. No API key needed.
+turns:
+  - tool_calls:
+      - name: load_skill
+        arguments: {name: title-check}
+  - tool_calls:
+      - name: skill__title-check__check_title
+        arguments:
+          args: ["Teach your AI agent a new skill in 10 MINUTES"]
+  - content: >-
+      The title is 45 characters, under the limit of 70.
+      MINUTES is in capitals. Try: Teach your AI agent a new
+      skill in 10 minutes

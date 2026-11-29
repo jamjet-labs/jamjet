@@ -1,0 +1,15 @@
+# A scripted model: it loads meeting-notes and runs its script on
+# the notes. No API key needed.
+turns:
+  - tool_calls:
+      - name: load_skill
+        arguments: {name: meeting-notes}
+  - tool_calls:
+      - name: skill__meeting-notes__actions
+        arguments:
+          args: []
+          stdin: |
+            Launch sync, 27 November.
+            We picked Lisbon for the launch.
+            Action: Sam books the venue by Friday
+  - content: "Sam books the venue by Friday."

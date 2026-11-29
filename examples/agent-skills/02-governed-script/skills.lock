@@ -1,0 +1,21 @@
+{
+  "skills": {
+    "release-notes": {
+      "files": {
+        "SKILL.md": "ea063af568e93624c829487020fdf02472e92f91be03e87e499170401f2808cd",
+        "scripts/format_notes.py": "8750b6de84629046f63bddc08fe9ad2293f58b67e354a8970fa172963e00d290"
+      },
+      "hash": "sha256:bd9f4fe030f9f6177261be7c92b6d9cfef20a7ce5d80e524ba52ad648bca6583",
+      "locked_at": "2026-11-29T21:22:04Z",
+      "path": "skills/release-notes",
+      "scan": {
+        "files_scanned": 2,
+        "findings": [],
+        "ran": true,
+        "scanner": "jamjet-guardrails 0.5.0",
+        "skipped": []
+      }
+    }
+  },
+  "version": 1
+}
