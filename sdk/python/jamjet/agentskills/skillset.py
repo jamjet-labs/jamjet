@@ -13,6 +13,9 @@ first failure, so a bad skill never reaches a run:
 5. the operator cap `cap_for(policy, name)`, its `env` names, and the requested tools gap
    (`policy["skills_strict"] = True` turns a gap into `SkillCapError`).
 
+`policy["skills_scan"]` ("warn" by default, or "block") is read before any folder is checked; any
+other value raises `SkillCapError`. It becomes `manifest["scan"]`.
+
 Script tools: a file directly in the skill's `scripts/` folder (not in a subfolder, not a dotfile)
 is a script when its name ends in `.py` or `.sh` or it has an exec bit. Its tool name is
 `skill__<skill>__<stem>`. Two scripts with the same stem in one skill are refused. Scripts are
@@ -33,10 +36,13 @@ exposed only when the skill's cap has `scripts: True`; an exposed script whose t
           "scripts": [{"tool": "skill__<name>__<stem>", "path": "scripts/<file>"}, ...]
         }
       },
-      "base_tools": [...]
+      "base_tools": [...],
+      "scan": "warn" | "block"
     }
 
-`scripts` lists only the scripts the cap exposes, sorted by path.
+`scripts` lists only the scripts the cap exposes, sorted by path. `scan` is `policy["skills_scan"]`
+read once here (default "warn"; see `jamjet.agentskills.scan`); a run reads the mode from the
+manifest, never from the agent's governance.
 """
 
 from __future__ import annotations
@@ -45,6 +51,7 @@ import dataclasses
 import os
 import re
 import stat
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +61,7 @@ from jamjet.agentskills import SkillCapError, SkillSpecError
 from jamjet.agentskills.bundle import Bundle, bundle_of
 from jamjet.agentskills.caps import SkillCap, base_tools, cap_for, expand_skill_patterns, requested_gap
 from jamjet.agentskills.lock import SkillLock
+from jamjet.agentskills.scan import ScanMode, available, scan_mode
 from jamjet.agentskills.spec import AgentSkill, parse_skill
 
 if TYPE_CHECKING:
@@ -110,12 +118,21 @@ class SkillSet:
     skills: Mapping[str, LoadedSkill]
     lock: SkillLock
     base_tools: frozenset[str]
+    scan: ScanMode = "warn"
 
     @classmethod
     def build(cls, folders: Sequence[str | Path], lock_path: Path, policy: Mapping[str, Any] | None) -> SkillSet:
         """Check `folders` against the lock at `lock_path` and the caps in `policy`. See the module docstring."""
         strict = _strict(policy)
         base = base_tools(policy)
+        scan = scan_mode(policy)
+        if scan == "block" and not available():
+            warnings.warn(
+                'policy skills_scan is "block" but jamjet-guardrails is not installed, so nothing will be scanned '
+                "and nothing blocked; install the extra with: pip install 'jamjet[skills]'",
+                UserWarning,
+                stacklevel=3,
+            )
         lock = SkillLock.load(lock_path)
 
         parsed: list[tuple[AgentSkill, Bundle]] = []
@@ -158,7 +175,7 @@ class SkillSet:
                 scripts=all_scripts if cap.scripts else (),
                 gap=tuple(gap),
             )
-        return cls(skills=loaded, lock=lock, base_tools=base)
+        return cls(skills=loaded, lock=lock, base_tools=base, scan=scan)
 
     def catalog_text(self) -> str:
         """The block appended to the agent's instructions: one line per skill, no body text."""
@@ -191,6 +208,7 @@ class SkillSet:
                 for name, entry in self.skills.items()
             },
             "base_tools": sorted(self.base_tools),
+            "scan": self.scan,
         }
 
     def tool_definitions(self) -> list[ToolDefinition]:

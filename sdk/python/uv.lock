@@ -2077,6 +2077,9 @@ sidecar = [
     { name = "starlette" },
     { name = "uvicorn" },
 ]
+skills = [
+    { name = "jamjet-guardrails" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -2093,6 +2096,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.0" },
     { name = "jamjet-engram", marker = "python_full_version >= '3.12' and extra == 'memory'", specifier = ">=0.1,<0.3" },
+    { name = "jamjet-guardrails", marker = "extra == 'skills'", specifier = ">=0.5.0" },
     { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4" },
     { name = "langchain", marker = "extra == 'langchain'", specifier = ">=0.3,<2.0" },
     { name = "litellm", marker = "extra == 'model'", specifier = ">=1.50,<1.106" },
@@ -2116,7 +2120,7 @@ requires-dist = [
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0" },
     { name = "uvicorn", marker = "extra == 'sidecar'", specifier = ">=0.30" },
 ]
-provides-extras = ["dev", "openai", "anthropic", "cloud-all", "model", "sidecar", "langchain", "crewai", "adk", "anthropic-agent", "openai-agents", "pii", "memory", "google-auth"]
+provides-extras = ["dev", "openai", "anthropic", "cloud-all", "model", "sidecar", "langchain", "crewai", "adk", "anthropic-agent", "openai-agents", "pii", "memory", "google-auth", "skills"]
 
 [[package]]
 name = "jamjet-engram"
@@ -2139,6 +2143,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/78/c6/6a9f4a04d94564c48925eae56a04f32bc4229a5610c68d638e235cdc03e6/jamjet_engram-0.1.0.tar.gz", hash = "sha256:6a5b1d76019194c953be40650008098733b46f20b2ddb9ad3c6900218be9aeb0", size = 244559, upload-time = "2026-05-06T17:20:47.978Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d7/a0/c69734f779659ab0a4e8ea406333184f3061de132cfb5659ef660fbed839/jamjet_engram-0.1.0-py3-none-any.whl", hash = "sha256:da17b01d368ec192194c134ce58e6d53117c9bbb63ff4f6bfb1cb01f64ba6b8b", size = 86514, upload-time = "2026-05-06T17:20:46.369Z" },
+]
+
+[[package]]
+name = "jamjet-guardrails"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/05/7f39eb7d4f432dd1d71c2dd64367a8cb00e9f5226032787f20f4f8f8e4cf/jamjet_guardrails-0.5.0.tar.gz", hash = "sha256:4d20bc413f951159c995b552b12373a6e8e8744822721f501ec46c4353c7e180", size = 2065331, upload-time = "2026-11-28T13:59:38.262Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ff/ff/699c561edec88535321ea50ac20c7445aa95e87b2145e5c893db3f6e2ba2/jamjet_guardrails-0.5.0-py3-none-any.whl", hash = "sha256:63a05d43f04efe8fc0403c3903eab1ab36efc0d84b7319c208c40194f10cabf6", size = 376736, upload-time = "2026-11-28T13:59:36.734Z" },
 ]
 
 [[package]]

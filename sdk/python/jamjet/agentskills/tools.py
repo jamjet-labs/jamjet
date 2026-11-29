@@ -19,17 +19,30 @@ disk are checked against the manifest's hashes:
 `read_skill_file` and the scripts need their skill active (`guard.require_active`), checked here as
 well as in `guard_call`, so a dispatch path that skips the guard still fails closed.
 
+`load_skill` scans the body it serves, and a script call scans its stdout and stderr, with the
+guardrails scan (`jamjet.agentskills.scan`: a recorded signal, never a gate). The mode is the
+manifest's `scan`. In "warn" the findings are recorded on the event and the call goes on. In "block" a
+high finding returns "blocked: scan" and a `skill_refusal` with reason "scan": a refused load serves no
+body and has no load header, so it grants nothing (but still counts as attempted); a script's output
+is withheld (the script already ran, so its `skill_script` event is kept). `read_skill_file` is not
+scanned at run time: its bytes are the locked ones, scanned when the skill was locked.
+
 Nothing here raises into the caller. A refusal is text starting "blocked: <reason>" plus a
 `skill_refusal` event; bad arguments and unexpected failures are text starting "error: ".
 
 Events (appended to `ctx.events`, plain JSON):
 
-    {"type": "skill_load", "skill", "hash", "call_id"}
+    {"type": "skill_load", "skill", "hash", "call_id", ["scan"]}
     {"type": "skill_file_read", "skill", "hash", "call_id", "path", "file_sha256", "size"}
     {"type": "skill_script", "skill", "hash", "call_id", "tool", "script", "argv_sha256", "stdin_sha256",
      "exit_code", "duration_ms", "truncated", "timed_out", "stdout_sha256", "stderr_sha256",
-     "outputs": [{"name", "size", "sha256"}], "outputs_truncated", "out_dir"}
-    {"type": "skill_refusal", "skill", "hash", "call_id", "reason", "tool", ["detail"], ["active_skills"]}
+     "outputs": [{"name", "size", "sha256"}], "outputs_truncated", "out_dir", ["scan"]}
+    {"type": "skill_refusal", "skill", "hash", "call_id", "reason", "tool", ["detail"], ["active_skills"],
+     ["scan"]}
+
+`scan` is a list of findings (`{"rule", "severity", "where", "detector", "count"}`, see
+`jamjet.agentskills.scan`). It is there only when the scan found something, or, in "block" mode, when
+it could not run (one `not-run` finding, so an auditor can see a blocking policy that checked nothing).
 
 `argv_sha256` is the sha256 of `json.dumps([script, *args], separators=(",", ":"))` (ASCII escapes);
 `stdin_sha256`, `stdout_sha256` and `stderr_sha256` hash the UTF-8 text (`stdin_sha256` is None
@@ -50,6 +63,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from jamjet.agentskills import SkillError, SkillSpecError
+from jamjet.agentskills import scan as skill_scan
 from jamjet.agentskills.bundle import bundle_of, verify_file
 from jamjet.agentskills.caps import DEFAULT_TIMEOUT_S
 from jamjet.agentskills.context import SkillContext, current
@@ -197,7 +211,14 @@ def _load_skill(ctx: SkillContext, name: Any) -> str:
             problem = f"{SKILL_FILE}: {exc}"
     if body is None:
         return refuse(ctx, "drift", load_refusal_text("drift", name), skill=name, tool=LOAD_SKILL, detail=problem)
-    ctx.events.append(_event(ctx, "skill_load", name))
+    findings, blocked = _scan(ctx, [(SKILL_FILE, body)])
+    if blocked:
+        # No header and no body: this result grants nothing. It still narrows (the load was attempted).
+        return refuse(ctx, "scan", load_refusal_text("scan", name), skill=name, tool=LOAD_SKILL, scan=findings)
+    event = _event(ctx, "skill_load", name)
+    if findings:
+        event["scan"] = findings
+    ctx.events.append(event)
     return load_header(name, entry["hash"]) + "\n" + body
 
 
@@ -307,12 +328,40 @@ async def _run_script(ctx: SkillContext, tool_name: Any, args: Any, stdin: Any) 
         outputs_truncated=result.outputs_truncated,
         out_dir=out_rel,
     )
+    findings, blocked = _scan(ctx, [("stdout", result.stdout), ("stderr", result.stderr)])
+    if findings:
+        event["scan"] = findings
     ctx.events.append(event)
+    if blocked:
+        # The script ran, so its event stays; only what it printed is withheld from the model.
+        if result.timed_out:
+            refuse(ctx, "timeout", f"blocked: timeout: {script}", skill=skill, tool=tool_name)
+        text = f"blocked: scan: the output of {script} was withheld: the guardrails scan flagged it as high severity"
+        return refuse(
+            ctx, "scan", text + ' (policy skills_scan is "block")', skill=skill, tool=tool_name, scan=findings
+        )
     text = _result_text(script, result, out_rel)
     if result.timed_out:
         head = f"blocked: timeout: {script} ran past its {request.timeout_s} s limit and was stopped"
         return refuse(ctx, "timeout", head + "\n" + text, skill=skill, tool=tool_name)
     return text
+
+
+def _scan(ctx: SkillContext, texts: list[tuple[str, str]]) -> tuple[list[dict[str, Any]], bool]:
+    """`(findings to record, whether to block)` for `(where, text)` pairs, under the manifest's scan mode.
+
+    Empty text is not scanned. `not-run` is recorded only in "block" mode, where an operator expected the
+    scan to decide something; in "warn" mode the lock summary already says whether the scan ran. A high
+    finding blocks only in "block" mode. Never raises (`scan_text` does not).
+    """
+    mode = skill_scan.manifest_scan_mode(ctx.manifest)
+    findings: list[dict[str, Any]] = []
+    for where, text in texts:
+        if text:
+            findings.extend(skill_scan.scan_text(text, where=where))
+    if mode != "block":
+        findings = [f for f in findings if f.get("rule") != skill_scan.NOT_RUN]
+    return findings, mode == "block" and skill_scan.has_high(findings)
 
 
 def _result_text(script: str, result: ScriptResult, out_rel: str) -> str:
