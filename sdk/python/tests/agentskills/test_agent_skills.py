@@ -301,7 +301,7 @@ def test_scripts_exposed_only_when_cap_allows(project: Path) -> None:
     )
     assert opened.skillset is not None
     manifest = opened.skillset.manifest()
-    # Direct children of scripts/ only, .py/.sh or executable, no dotfiles, sorted by file name.
+    # Direct children of scripts/ only, .py or .sh only, no dotfiles, sorted by file name.
     assert manifest["skills"]["invoice-pdf"]["scripts"] == [
         {"tool": "skill__invoice-pdf__fill", "path": "scripts/fill.sh"},
         {"tool": "skill__invoice-pdf__render", "path": "scripts/render.py"},
@@ -309,17 +309,25 @@ def test_scripts_exposed_only_when_cap_allows(project: Path) -> None:
     assert manifest["skills"]["venue-contracts"]["scripts"] == []
 
 
-def test_executable_file_is_a_script(tmp_path: Path) -> None:
-    folder = make_skill(tmp_path / "skills", "tools-kit", files={"scripts/run": "#!/bin/sh\necho hi\n"})
+def test_executable_file_without_py_or_sh_is_never_a_script(tmp_path: Path) -> None:
+    # R37: only .py and .sh files are scripts. The execute bit is not part of the lock hash, so it must
+    # not decide what the model can run.
+    folder = make_skill(
+        tmp_path / "skills",
+        "tools-kit",
+        files={"scripts/run": "#!/bin/sh\necho hi\n", "scripts/go.rb": "puts 1\n", "scripts/ok.sh": "echo ok\n"},
+    )
     os.chmod(folder / "scripts" / "run", 0o755)
+    os.chmod(folder / "scripts" / "go.rb", 0o755)
     lock_skills(tmp_path / "skills.lock", folder)
     policy = {"skills": {"tools-kit": {"scripts": True}}}
 
     skillset = SkillSet.build([folder], tmp_path / "skills.lock", policy)
 
     assert skillset.manifest()["skills"]["tools-kit"]["scripts"] == [
-        {"tool": "skill__tools-kit__run", "path": "scripts/run"}
+        {"tool": "skill__tools-kit__ok", "path": "scripts/ok.sh"}
     ]
+    assert skillset.script_tools() == ["skill__tools-kit__ok"]
 
 
 def test_pycache_is_not_a_script(tmp_path: Path) -> None:

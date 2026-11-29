@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import stat
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -38,7 +39,14 @@ from jamjet.agentskills.bundle import Bundle, bundle_of
 from jamjet.agentskills.caps import SkillCap, base_tools, cap_for, requested_gap
 from jamjet.agentskills.lock import DEFAULT_LOCK_NAME, LockDiff, SkillLock
 from jamjet.agentskills.scan import HIGH, MEDIUM, NOT_RUN, available, scan_bundle
-from jamjet.agentskills.skillset import SkillScript, _check_tool_names, _check_under_lock, _scripts_of
+from jamjet.agentskills.skillset import (
+    SCRIPT_SUFFIXES,
+    SCRIPTS_DIR,
+    SkillScript,
+    _check_tool_names,
+    _check_under_lock,
+    _scripts_of,
+)
 from jamjet.cli.audit_trail import _clean
 
 skills_app = typer.Typer(
@@ -110,7 +118,10 @@ def lock_command(
                     diff=diff,
                     old_path=old.path if old is not None else None,
                     scan=summary,
-                    warnings=[reason for script in scripts if (reason := _refusal(skill, script))],
+                    warnings=[
+                        *(reason for script in scripts if (reason := _refusal(skill, script))),
+                        *_not_scripts(skill, bundle),
+                    ],
                 )
             )
         skill_lock.save()
@@ -153,6 +164,28 @@ def _check_lock_outside(lock_path: Path, folder: Path) -> None:
             f"{lock_path} is inside the skill folder {folder}, so it would be hashed with the skill; "
             "keep the lock file next to the skill folders (for example in their parent folder)"
         )
+
+
+def _not_scripts(skill: AgentSkill, bundle: Bundle) -> list[str]:
+    """A warning for each executable file directly in `scripts/` that is not a .py or .sh file.
+
+    Such a file is never a script tool (only .py and .sh are, R37); the warning says so, since its
+    author likely meant it to run.
+    """
+    found: list[str] = []
+    for rel in sorted(bundle.files):
+        folder, sep, file_name = rel.partition("/")
+        if folder != SCRIPTS_DIR or not sep or "/" in file_name or file_name.startswith("."):
+            continue
+        if file_name.endswith(SCRIPT_SUFFIXES):
+            continue
+        try:
+            mode = os.lstat(skill.folder / rel).st_mode
+        except OSError:
+            continue
+        if mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+            found.append(f"{rel} is executable but is not a .py or .sh file, so it is never a script tool")
+    return found
 
 
 def _refusal(skill: AgentSkill, script: SkillScript) -> str:

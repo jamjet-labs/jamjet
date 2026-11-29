@@ -343,9 +343,10 @@ Scripts run as your user with your file and network access; JamJet controls whet
 
 How a script runs:
 
-- A file directly in `scripts/` is a script when its name ends in `.py` or `.sh` or it has the
-  execute bit. Files in subfolders of `scripts/` and dotfiles are never scripts. `.py` runs with the agent's own Python, `.sh` with `/bin/sh`, anything else directly.
-  There is no shell: the arguments go to the script as a list.
+- A file directly in `scripts/` is a script when its name ends in `.py` or `.sh`. Nothing else is,
+  not even a file with the execute bit, and neither are files in subfolders of `scripts/` or
+  dotfiles. `.py` runs with the agent's own Python, `.sh` with `/bin/sh`. There is no shell: the
+  arguments go to the script as a list.
 - The working folder is a fresh, empty folder for that call,
   `.jamjet/skill-outputs/<run id>/<call id>/`. Files the script writes there are its outputs. A
   relative path the model passes is read from that folder, so pass text on `stdin` or use absolute
@@ -367,8 +368,9 @@ The whole tool name, `skill__<skill>__<stem>`, must be 1 to 64 letters, digits, 
 model providers require. A script such as `render.v2.py`, or a long skill and script name together,
 raises `SkillSpecError` when its cap exposes scripts; rename it.
 
-The execute bit is not part of the lock hash, so making a locked file in `scripts/` executable can
-add a script tool without drift. Keep only scripts in `scripts/`.
+The execute bit is not part of the lock hash, so it does not decide what runs. An executable file in
+`scripts/` without `.py` or `.sh` is never a script tool, and `jamjet skills lock` prints a warning
+for it. To run such a program, call it from a `.py` or `.sh` script.
 
 ## Approvals
 

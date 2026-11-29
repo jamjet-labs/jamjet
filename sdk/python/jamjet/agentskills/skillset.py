@@ -20,10 +20,11 @@ In "block" mode each skill's description, which `catalog_text` puts in the syste
 a high finding (or a scan that cannot run) raises `SkillCapError` naming the skill. "warn" builds as before.
 
 Script tools: a file directly in the skill's `scripts/` folder (not in a subfolder, not a dotfile)
-is a script when its name ends in `.py` or `.sh` or it has an exec bit. Its tool name is
-`skill__<skill>__<stem>`. Two scripts with the same stem in one skill are refused. Scripts are
-exposed only when the skill's cap has `scripts: True`; an exposed script whose tool name is not
-1-64 of `a-z A-Z 0-9 _ -` (what model providers accept) is refused with `SkillSpecError`.
+is a script when its name ends in `.py` or `.sh` (R37). The execute bit never makes a file a script:
+it is not part of the lock hash. Its tool name is `skill__<skill>__<stem>`. Two scripts with the same
+stem in one skill are refused. Scripts are exposed only when the skill's cap has `scripts: True`; an
+exposed script whose tool name is not 1-64 of `a-z A-Z 0-9 _ -` (what model providers accept) is
+refused with `SkillSpecError`.
 
 `manifest()` is plain JSON, every list sorted or in `skills=` order:
 
@@ -53,7 +54,6 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
-import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -308,7 +308,7 @@ def _scripts_of(skill: AgentSkill, bundle: Bundle) -> tuple[SkillScript, ...]:
         folder, sep, file_name = rel.partition("/")
         if folder != SCRIPTS_DIR or not sep or "/" in file_name or file_name.startswith("."):
             continue
-        if not (file_name.endswith(SCRIPT_SUFFIXES) or _executable(skill.folder / SCRIPTS_DIR / file_name)):
+        if not file_name.endswith(SCRIPT_SUFFIXES):
             continue
         stem = Path(file_name).stem
         if stem in by_stem:
@@ -327,13 +327,6 @@ def _check_tool_names(skill: AgentSkill, scripts: tuple[SkillScript, ...]) -> No
                 f"{skill.folder / script.path}: its tool name {script.tool!r} must be 1-64 letters, digits, "
                 "'_' or '-'; rename the script (for example without dots) or turn scripts off in its cap"
             )
-
-
-def _executable(path: Path) -> bool:
-    try:
-        return bool(os.lstat(path).st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
-    except OSError as exc:
-        raise SkillSpecError(f"{path}: cannot read: {exc}") from exc
 
 
 def _check_under_lock(folder: Path, lock_dir: Path, lock_name: str) -> None:

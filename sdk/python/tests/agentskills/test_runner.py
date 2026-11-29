@@ -172,6 +172,20 @@ async def test_args_are_not_run_by_a_shell(tmp_path: Path, out_dir: Path) -> Non
     assert not (out_dir / "pwned").exists()
 
 
+@pytest.mark.parametrize("name", ["scripts/tool", "scripts/tool.rb", "scripts/tool.bash"])
+async def test_only_py_and_sh_run_even_with_the_exec_bit(tmp_path: Path, out_dir: Path, name: str) -> None:
+    # R37: a script is a .py or .sh file. An executable file of any other name is refused, also when a
+    # hand-built manifest lists it, and nothing runs.
+    skill = make_skill(tmp_path, {name: "#!/bin/sh\necho ran > ran.txt\n"}, executable=(name,))
+    refused = await run(request(skill, name, out_dir))
+    assert refused.exit_code is None
+    assert refused.stderr == f"refused: only .py and .sh scripts run: {name}"
+    assert refused.stdout == ""
+    assert refused.outputs == []
+    assert refused.timed_out is False
+    assert not (out_dir / "ran.txt").exists()
+
+
 async def test_script_that_cannot_start_returns_a_result(
     tmp_path: Path, out_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

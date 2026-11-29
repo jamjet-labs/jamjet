@@ -17,8 +17,9 @@ The lock, the operator's caps and approvals decide WHETHER a script runs. This m
 The script still runs as your user on your machine, with the same file and network access you have.
 Nothing here limits what it can reach once running.
 
-macOS and Linux only: it relies on POSIX process groups, and refuses every script where `os.killpg`
-is missing.
+Only `.py` (run with this Python) and `.sh` (run with /bin/sh) scripts run; any other file is refused,
+whatever its execute bit. macOS and Linux only: it relies on POSIX process groups, and refuses every
+script where `os.killpg` is missing.
 """
 
 from __future__ import annotations
@@ -228,10 +229,9 @@ def _plan(req: ScriptRequest) -> _Plan | str:
         argv = [sys.executable, str(path)]
     elif suffix == ".sh":
         argv = [_SH, str(path)]
-    elif os.access(path, os.X_OK):
-        argv = [str(path)]
     else:
-        return f"script is not executable: {req.script} (only .py and .sh scripts run without the execute bit)"
+        # R37: only .py and .sh, whatever the execute bit says (the bit is not part of the lock hash).
+        return f"only .py and .sh scripts run: {req.script}"
     return _Plan(argv=[*argv, *req.args], skill=skill, work=work)
 
 

@@ -35,8 +35,10 @@ preview; the API and the lock format may change. See
   `approval_required=`. A pattern that names no skill or script raises `SkillCapError`. Approval on
   a script works under `run_durable()`; `run()` refuses it with `ApprovalNotEnforceableError`, as
   for every tool.
-- **Scripts run as a child process with no shell.** `.py` runs with the agent's Python, `.sh` with
-  `/bin/sh`, other files need the execute bit. The working folder is a fresh
+- **Scripts run as a child process with no shell.** Only `.py` and `.sh` files in `scripts/` are
+  scripts: `.py` runs with the agent's Python, `.sh` with `/bin/sh`. The execute bit is not part of
+  the lock hash, so it never makes a file a script, and `jamjet skills lock` warns about an
+  executable file that is neither. The working folder is a fresh
   `.jamjet/skill-outputs/<run id>/<call id>/`, the environment is cut to `PATH`, `LANG`, `LC_*`,
   `HOME`, `TMPDIR`, `SKILL_DIR`, `PYTHONDONTWRITEBYTECODE` and the cap's `env`, stdin is closed
   unless given, a timeout kills the process group, and stdout and stderr are each cut at 64 KiB.
@@ -57,8 +59,6 @@ preview; the API and the lock format may change. See
 
 - **Scripts are not isolated.** Scripts run as your user with your file and network access; JamJet
   controls whether they run, not what they reach.
-- **The execute bit is not hashed.** Making a locked file in `scripts/` executable can add a script
-  tool without drift.
 - **JamJet does not install a skill's dependencies.** A script can import what the agent's Python
   environment has.
 - **macOS and Linux only** for scripts.

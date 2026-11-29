@@ -253,6 +253,22 @@ def test_lock_warns_about_a_script_tool_name_an_agent_would_refuse(project: Path
     assert (project / "skills.lock").is_file()
 
 
+def test_lock_warns_about_an_executable_file_that_is_not_a_script(project: Path) -> None:
+    alpha = make_skill(
+        project / "skills",
+        "alpha",
+        {"scripts/tool": "#!/bin/sh\necho hi\n", "scripts/plain": "notes\n", "scripts/go.py": "print(1)\n"},
+    )
+    (alpha / "scripts" / "tool").chmod(0o755)
+    (alpha / "scripts" / "go.py").chmod(0o755)
+    result = invoke(*lock_args(alpha, project / "skills.lock"))
+    assert result.exit_code == 0, result.output
+    warnings = [line.strip() for line in result.output.splitlines() if line.strip().startswith("warning:")]
+    assert warnings == [
+        "warning: scripts/tool is executable but is not a .py or .sh file, so it is never a script tool"
+    ]
+
+
 def test_lock_refuses_a_malformed_lock_file(project: Path) -> None:
     alpha = make_skill(project / "skills", "alpha")
     lock_file = project / "skills.lock"
