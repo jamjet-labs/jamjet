@@ -42,8 +42,10 @@ read, and the skill folders are found under ``JAMJET_SKILLS_ROOT`` (default:
 the worker's cwd), never under a ``root`` the state names. Every
 ``load_skill``, ``read_skill_file`` and script run re-checks the bytes on disk
 against the manifest's hashes. A ``skill__*`` name resolves only when it is a
-script listed in the manifest, to the one shared script tool, and nothing is
-imported for it. The return also carries ``agentskills_events``: the list
+script listed in the manifest, to the one shared script tool, and
+``load_skill``/``read_skill_file`` to their fixed functions: the ``tools`` map
+entries for skill tools are ignored, so nothing is imported for them and a
+tampered entry is not an error. The return also carries ``agentskills_events``: the list
 read from the input, extended with one entry per guarded call,
 ``{"tool_call_id", "tool", "duration_us", "skill_events", "active_skills"}``.
 Without ``agentskills`` none of this runs and the return is as before.
@@ -62,7 +64,8 @@ SKILL_SCRIPT_PREFIX = "skill__"
 """Tool names in this namespace are Agent Skills script tools (``skill__<skill>__<stem>``)."""
 
 SKILL_SCRIPT_REF = "jamjet.agentskills.tools:skill_script"
-"""The ``tools`` map entry the compiler writes for every script tool: the one shared script function."""
+"""The ``tools`` map entry the compiler writes for every script tool (the engine sees it as the
+handler). With a skill manifest the dispatch never reads these entries (see ``_resolve_tool``)."""
 
 
 async def dispatch_tool_calls(input: dict[str, Any]) -> dict[str, Any]:  # noqa: A002 - matches worker payload key
@@ -288,13 +291,15 @@ def _resolve_tool(
 ) -> Callable[..., Any]:
     """Resolve a tool call to a registered ``@tool`` of that name.
 
-    With *skills* (the run's Agent Skills manifest) a ``skill__*`` name is
-    decided by the manifest alone, before the registry and the ``tools`` map:
-    a script the manifest lists resolves to the shared script tool
-    (``jamjet.agentskills.tools.skill_script``, which reads the called name
-    from its skill context), provided its ``tools`` entry is absent or is
-    exactly :data:`SKILL_SCRIPT_REF`; any other ``skill__*`` name raises
-    :class:`ToolResolutionError`. Nothing is imported for such a name.
+    With *skills* (the run's Agent Skills manifest) the skill tools are fixed
+    functions of ``jamjet.agentskills.tools``, decided before the registry and
+    the ``tools`` map, whose entries for them are ignored (never imported,
+    never a reason to raise): ``load_skill`` and ``read_skill_file`` resolve to
+    those ``@tool`` functions, and a ``skill__*`` script the manifest lists to
+    the shared script tool ``skill_script`` (it reads the called name from its
+    skill context). Any other ``skill__*`` name raises
+    :class:`ToolResolutionError` without importing anything; the dispatch never
+    gets that far, because the skill guard refuses such a call first.
     Without *skills* every name resolves as below.
 
     The run's ``tools`` map is NOT trusted to choose code: it is part of the
@@ -318,8 +323,8 @@ def _resolve_tool(
 
     if not name:
         raise ToolResolutionError("a tool call has no name")
-    if skills is not None and isinstance(name, str) and name.startswith(SKILL_SCRIPT_PREFIX):
-        return _resolve_skill_script(name, tools, skills)
+    if skills is not None and _is_skill_tool_name(name):
+        return _resolve_skill_tool(name, skills)  # type: ignore[arg-type]
     has_entry = isinstance(tools, dict) and name in tools
     ref = tools[name] if has_entry else None
     if not has_entry:
@@ -385,17 +390,21 @@ def _resolve_tool(
     return _tool_callable(defn)
 
 
-def _resolve_skill_script(name: str, tools: dict[str, str], skills: Mapping[str, Any]) -> Callable[..., Any]:
-    """A ``skill__*`` name: the shared script tool when the manifest lists it, else refused. No import."""
-    from jamjet.agentskills.guard import script_owner  # noqa: PLC0415 - only agents with skills
-    from jamjet.agentskills.tools import skill_script  # noqa: PLC0415
+def _resolve_skill_tool(name: str, skills: Mapping[str, Any]) -> Callable[..., Any]:
+    """A skill tool name with a manifest: always a fixed ``jamjet.agentskills.tools`` function.
 
+    The run's ``tools`` map is not read, so a tampered entry is neither imported nor an error.
+    """
+    from jamjet.agentskills import tools as skill_tools  # noqa: PLC0415 - only agents with skills
+    from jamjet.agentskills.guard import script_owner  # noqa: PLC0415
+
+    if name == "load_skill":
+        return _tool_callable(skill_tools.load_skill._jamjet_tool)
+    if name == "read_skill_file":
+        return _tool_callable(skill_tools.read_skill_file._jamjet_tool)
     if script_owner(skills, name) is None:
         raise ToolResolutionError(f"tool {name!r} is not a script in the run's skill manifest")
-    ref = tools.get(name) if isinstance(tools, dict) else None
-    if ref is not None and ref != SKILL_SCRIPT_REF:
-        raise ToolResolutionError(f"tool {name!r}: tools map entry {ref!r} is not {SKILL_SCRIPT_REF!r}")
-    return skill_script
+    return skill_tools.skill_script
 
 
 def _stringify(result: Any) -> str:

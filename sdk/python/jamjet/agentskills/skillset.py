@@ -175,7 +175,9 @@ class SkillSet:
             "root": str(root),
             "skills": {
                 name: {
-                    "path": _relative(entry.skill.folder, root),
+                    # Real paths on both sides: the relation the build checked (`_check_under_lock`),
+                    # so a lock folder reached through a symlink still gives a path under the root.
+                    "path": _relative(Path(os.path.realpath(entry.skill.folder)), Path(os.path.realpath(root))),
                     "hash": entry.bundle.hash,
                     "files": dict(entry.bundle.files),
                     "cap": {

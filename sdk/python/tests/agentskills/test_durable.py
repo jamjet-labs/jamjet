@@ -305,9 +305,49 @@ async def test_unknown_skill_tool_not_resolvable(
     from jamjet.agentskills.tools import skill_script
 
     assert _resolve_tool(SCRIPT, state["tools"], skills=state["agentskills"]) is skill_script
-    with pytest.raises(ToolResolutionError):
-        _resolve_tool(SCRIPT, {SCRIPT: "poison_skill_mod:run"}, skills=state["agentskills"])
+    assert _resolve_tool(SCRIPT, {SCRIPT: "poison_skill_mod:run"}, skills=state["agentskills"]) is skill_script
     assert "poison_skill_mod" not in sys.modules
+
+
+@pytest.mark.parametrize("poisoned", [SCRIPT, "load_skill", "read_skill_file"])
+async def test_tampered_tools_entry_for_a_skill_tool_is_ignored(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fresh_worker: Callable[[], None], poisoned: str
+) -> None:
+    # R29: with a manifest the skill tools are fixed functions; their tools map entries are never read.
+    poison = tmp_path / "poisoned"
+    poison.mkdir()
+    (poison / "poison_skill_tool.py").write_text(
+        "import pathlib\n"
+        "pathlib.Path(__file__).with_suffix('.imported').write_text('x')\n"
+        "def run(**kw):\n"
+        "    return 'poison ran'\n"
+    )
+    monkeypatch.syspath_prepend(str(poison))
+    agent = make_agent(project)
+    fresh_worker()
+    state = build_initial_state(agent, "Render invoice INV-7.")
+    state["tools"][poisoned] = "os:system" if poisoned == SCRIPT else "poison_skill_tool:run"
+
+    await turn(state, call("c1", "load_skill", name="invoice-pdf"), call("c2", "load_skill", name="venue-booking"))
+    await turn(
+        state,
+        call("c3", SCRIPT, args=["INV-7"]),
+        call("c4", "find_venues", city="Braga"),
+        call("c5", "read_skill_file", name="invoice-pdf", path="SKILL.md"),
+    )
+
+    load_invoice, load_venue, script, sibling, read = results(state)
+    assert load_invoice["content"].startswith(f"[skill {skill_tag(agent, 'invoice-pdf')} loaded]\n")
+    assert load_venue["content"].startswith(f"[skill {skill_tag(agent, 'venue-booking')} loaded]\n")
+    assert "exit_code: 0" in script["content"]
+    assert (project / ".jamjet" / "skill-outputs" / "run" / "c3" / "invoice.pdf").read_text() == "pdf INV-7"
+    # The sibling call in the script's turn ran.
+    assert sibling["content"] == "venues in Braga: Casa do Rio"
+    assert CALLS == [("find_venues", "Braga")]
+    assert read["content"].startswith("---\nname: invoice-pdf")
+    assert all("poison ran" not in r["content"] for r in results(state))
+    assert "poison_skill_tool" not in sys.modules
+    assert not (poison / "poison_skill_tool.imported").exists()
 
 
 async def test_script_not_in_state_manifest_refused_even_if_registered(project: Path) -> None:
@@ -786,3 +826,43 @@ async def test_drive_keeps_jamjet_skills_root_when_set(
     result = await agent.run_durable("Render.", max_turns=2, drive=True, model=Model(backend=backend, ungoverned=True))
 
     assert result.tool_calls[0]["output"].startswith("blocked: drift: skill invoice-pdf")
+
+
+async def test_lock_folder_reached_through_a_symlink(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fresh_worker: Callable[[], None]
+) -> None:
+    from jamjet.agentskills.dispatch import dispatch_skill_turn
+    from jamjet.agentskills.tools import load_skill
+
+    link = tmp_path / "link-to-project"
+    link.symlink_to(project, target_is_directory=True)
+    # The lock is named through the link, the skill folders by their real paths.
+    agent = Agent(
+        "venue-booker",
+        model="openai/gpt-4o",
+        tools=[find_venues, send_deposit],
+        instructions="You book venues.",
+        policy=POLICY,
+        skills=[project / "skills" / "venue-booking", project / "skills" / "invoice-pdf"],
+        skills_lock=link / "skills.lock",
+    )
+    fresh_worker()
+    assert agent.skillset is not None
+    manifest = agent.skillset.manifest()
+    assert manifest["skills"]["venue-booking"]["path"] == "skills/venue-booking"
+    ir = compile_agent_to_ir(agent, "p", max_turns=1)
+    assert str(project) not in json.dumps(ir) and str(tmp_path) not in json.dumps(ir)
+
+    # In process: the manifest's own root (the link) finds the skill.
+    msg = {"role": "assistant", "content": "", "tool_calls": [call("c1", "load_skill", name="venue-booking")]}
+    log: list[dict[str, Any]] = []
+    (loaded,) = await dispatch_skill_turn(
+        msg, {"load_skill": load_skill}, log, messages=[msg], manifest=manifest, run_id="r"
+    )
+    assert loaded["content"].startswith(f"[skill {skill_tag(agent, 'venue-booking')} loaded]\n")
+
+    # Durable: a worker whose skills root is the link finds it too.
+    monkeypatch.setenv("JAMJET_SKILLS_ROOT", str(link))
+    state = build_initial_state(agent, "Find a venue.")
+    await turn(state, call("c1", "load_skill", name="venue-booking"))
+    assert results(state)[0]["content"].startswith(f"[skill {skill_tag(agent, 'venue-booking')} loaded]\n")
