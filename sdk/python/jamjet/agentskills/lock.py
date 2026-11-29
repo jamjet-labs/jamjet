@@ -8,6 +8,12 @@ moves with the project.
 
 `check` refuses in exactly two cases: the skill has no entry, or its bundle hash differs from the
 entry's. There is no unlocked mode.
+
+Reading is strict, so the v1 format cannot widen by accident: `hash` is `sha256:` and 64 lowercase
+hex digits; each `files` value is 64 lowercase hex digits and each key a relative posix path with no
+empty, `.` or `..` part; `path` is `.` or such a path too, so it stays inside the lock file's folder.
+No path may hold a NUL. Anything else raises `SkillLockError`. `lock_skill` refuses a folder outside
+the lock file's folder, so it never writes an entry `load` would refuse.
 """
 
 from __future__ import annotations
@@ -15,6 +21,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shlex
 import stat
 import tempfile
@@ -31,6 +38,8 @@ from jamjet.agentskills.spec import AgentSkill
 LOCK_VERSION = 1
 DEFAULT_LOCK_NAME = "skills.lock"
 _SHOWN_FILES = 5
+_HASH_RE = re.compile(r"sha256:[0-9a-f]{64}")
+_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass
@@ -148,7 +157,13 @@ class SkillLock:
             rel = os.path.relpath(os.path.abspath(folder), self.path.parent)
         except ValueError:  # Windows: a different drive has no relative path
             raise SkillLockError(f"{folder}: must be on the same drive as {self.path}") from None
-        return Path(rel).as_posix()
+        posix = Path(rel).as_posix()
+        if not _inside_path(posix):
+            raise SkillLockError(
+                f"{folder}: a locked skill folder must be inside {self.path.parent}, "
+                "the folder that holds the lock file"
+            )
+        return posix
 
 
 def _diff(old: Mapping[str, str], new: Mapping[str, str], old_hash: str | None, new_hash: str) -> LockDiff:
@@ -195,9 +210,18 @@ def _parse_entries(text: str, where: Path) -> dict[str, LockEntry]:
     for name, raw in skills.items():
         if not isinstance(raw, dict):
             raise SkillLockError(f"{where}: skill {name!r} must be an object")
+        path = _field(raw, "path", str, name, where)
+        if not _inside_path(path):
+            raise SkillLockError(
+                f"{where}: skill {name!r}: path {path!r} must be a relative posix path inside the lock file's folder "
+                "(no '..', no empty or '.' parts)"
+            )
+        bundle_hash = _field(raw, "hash", str, name, where)
+        if not _HASH_RE.fullmatch(bundle_hash):
+            raise SkillLockError(f"{where}: skill {name!r}: hash must be sha256: and 64 lowercase hex digits")
         entries[name] = LockEntry(
-            path=_field(raw, "path", str, name, where),
-            hash=_field(raw, "hash", str, name, where),
+            path=path,
+            hash=bundle_hash,
             files=_files(_field(raw, "files", dict, name, where), name, where),
             locked_at=_field(raw, "locked_at", str, name, where),
             scan=_field(raw, "scan", dict, name, where),
@@ -217,4 +241,20 @@ def _field(raw: dict[str, Any], key: str, kind: type, name: str, where: Path) ->
 def _files(value: dict[str, Any], name: str, where: Path) -> dict[str, str]:
     if not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
         raise SkillLockError(f"{where}: skill {name!r}: files must map paths to sha256 strings")
+    for rel, digest in value.items():
+        if rel == "." or not _inside_path(rel):
+            raise SkillLockError(
+                f"{where}: skill {name!r}: files key {rel!r} must be a relative posix path inside the skill folder"
+            )
+        if not _DIGEST_RE.fullmatch(digest):
+            raise SkillLockError(f"{where}: skill {name!r}: files value for {rel!r} must be 64 lowercase hex digits")
     return dict(value)
+
+
+def _inside_path(path: str) -> bool:
+    """True for `.` or a relative posix path with no empty, `.` or `..` part and no NUL."""
+    if path == ".":
+        return True
+    if not path or "\0" in path or path.startswith("/"):
+        return False
+    return all(part not in ("", ".", "..") for part in path.split("/"))

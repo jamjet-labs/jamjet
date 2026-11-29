@@ -219,7 +219,10 @@ def test_skill_outside_the_lock_folder_refused(tmp_path: Path, where: str) -> No
         folder = project / "skills" / "invoice-pdf"
         folder.symlink_to(elsewhere, target_is_directory=True)
     lock = project / "skills.lock"
-    lock_skills(lock, elsewhere)
+    if where == "symlink":
+        lock_skills(lock, folder)  # recorded under the link, as skills/invoice-pdf
+    # A sibling folder cannot be locked from here at all (lock_skill refuses it); the build refuses
+    # it before any lock check, so an empty lock shows the same refusal.
 
     with pytest.raises(SkillSpecError) as excinfo:
         make_agent(skills=[folder], skills_lock=lock)

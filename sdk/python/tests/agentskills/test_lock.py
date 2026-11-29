@@ -87,12 +87,12 @@ def test_saving_twice_gives_identical_bytes_and_leaves_no_temp_files(tmp_path: P
 
 
 def test_save_creates_missing_parent_directories(tmp_path: Path) -> None:
-    skill, bundle = load(make_skill(tmp_path / "skills", "alpha"))
     lock = SkillLock.load(tmp_path / "ci" / "locks" / "skills.lock")
+    skill, bundle = load(make_skill(tmp_path / "ci" / "locks" / "skills", "alpha"))
     lock.lock_skill(skill, bundle, {})
     lock.save()
     assert (tmp_path / "ci" / "locks" / "skills.lock").is_file()
-    assert lock.entries["alpha"].path == "../../skills/alpha"
+    assert lock.entries["alpha"].path == "skills/alpha"
 
 
 @pytest.mark.parametrize(
@@ -112,7 +112,7 @@ def test_save_creates_missing_parent_directories(tmp_path: Path) -> None:
             "hash",
         ),
         (
-            '{"version": 1, "skills": {"a": {"path": "p", "hash": "h", "files": {"f": 1}, '
+            '{"version": 1, "skills": {"a": {"path": "p", "hash": "sha256:' + "0" * 64 + '", "files": {"f": 1}, '
             '"locked_at": "t", "scan": {}}}}',
             "files",
         ),
@@ -124,6 +124,65 @@ def test_load_rejects_bad_lock_files(tmp_path: Path, text: str, needle: str) -> 
     with pytest.raises(SkillLockError, match=needle) as err:
         SkillLock.load(path)
     assert str(path) in str(err.value)
+
+
+GOOD_HASH = "sha256:" + "ab" * 32
+GOOD_DIGEST = "cd" * 32
+
+
+def lock_text(**changes: object) -> str:
+    entry: dict[str, object] = {
+        "path": "skills/a",
+        "hash": GOOD_HASH,
+        "files": {"SKILL.md": GOOD_DIGEST},
+        "locked_at": "2026-11-30T00:00:00Z",
+        "scan": {},
+    }
+    entry.update(changes)
+    return json.dumps({"version": 1, "skills": {"a": entry}})
+
+
+def test_load_accepts_a_well_formed_entry(tmp_path: Path) -> None:
+    path = tmp_path / "skills.lock"
+    path.write_text(lock_text())
+    assert SkillLock.load(path).entries["a"].hash == GOOD_HASH
+    path.write_text(lock_text(path="."))  # the lock file's own folder is the skill folder
+    assert SkillLock.load(path).entries["a"].path == "."
+
+
+@pytest.mark.parametrize(
+    ("changes", "needle"),
+    [
+        ({"hash": "sha256:" + "AB" * 32}, "hash"),  # upper case
+        ({"hash": "sha256:" + "ab" * 31}, "hash"),  # too short
+        ({"hash": "ab" * 32}, "hash"),  # no sha256: prefix
+        ({"hash": "sha256:" + "ab" * 32 + "\n"}, "hash"),
+        ({"hash": "sha256:" + "ab" * 31 + "\u001b]0;x\u0007"}, "hash"),
+        ({"files": {"SKILL.md": "sha256:" + GOOD_DIGEST}}, "files"),
+        ({"files": {"SKILL.md": GOOD_DIGEST.upper()}}, "files"),
+        ({"files": {"SKILL.md": "cd" * 31}}, "files"),
+        ({"files": {"/etc/passwd": GOOD_DIGEST}}, "files"),
+        ({"files": {"../x": GOOD_DIGEST}}, "files"),
+        ({"files": {"a//b": GOOD_DIGEST}}, "files"),
+        ({"files": {"a/./b": GOOD_DIGEST}}, "files"),
+        ({"files": {"": GOOD_DIGEST}}, "files"),
+        ({"files": {"a\u0000b": GOOD_DIGEST}}, "files"),
+        ({"path": ""}, "path"),
+        ({"path": "/abs/skills/a"}, "path"),
+        ({"path": "../elsewhere/a"}, "path"),
+        ({"path": "skills/../../a"}, "path"),
+        ({"path": "skills//a"}, "path"),
+        ({"path": "./skills/a"}, "path"),
+        ({"path": "skills/a\u0000"}, "path"),
+    ],
+)
+def test_load_rejects_entries_that_break_the_v1_format(tmp_path: Path, changes: dict, needle: str) -> None:
+    path = tmp_path / "skills.lock"
+    path.write_text(lock_text(**changes))
+    with pytest.raises(SkillLockError, match=needle) as err:
+        SkillLock.load(path)
+    assert str(path) in str(err.value)
+    assert "\x00" not in str(err.value) and "\x1b" not in str(err.value)
 
 
 def test_load_in_an_unreadable_folder_is_a_lock_error_not_a_permission_error(tmp_path: Path) -> None:
@@ -373,14 +432,14 @@ def test_directly_constructed_lock_also_pins_an_absolute_path(tmp_path: Path, mo
     assert lock.folder_of("alpha") == folder
 
 
-def test_skill_outside_the_lock_folder_gets_a_dotdot_path(tmp_path: Path) -> None:
+def test_skill_outside_the_lock_folder_is_not_locked(tmp_path: Path) -> None:
+    # It would need a `..` path, which no lock file may hold (see the v1 format checks above).
     folder = make_skill(tmp_path / "shared", "alpha")
     skill, bundle = load(folder)
     lock = SkillLock.load(tmp_path / "project" / "skills.lock")
-    lock.lock_skill(skill, bundle, {})
-    assert lock.entries["alpha"].path == "../shared/alpha"
-    assert lock.folder_of("alpha") == folder
-    assert "\\" not in lock.entries["alpha"].path
+    with pytest.raises(SkillLockError, match="must be inside"):
+        lock.lock_skill(skill, bundle, {})
+    assert lock.entries == {}
 
 
 def test_folder_of_unknown_skill_is_a_lock_error(tmp_path: Path) -> None:

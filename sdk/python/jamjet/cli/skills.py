@@ -15,8 +15,9 @@ skill an agent would refuse: the folder must be inside the lock file's folder, `
 It checks every folder before it writes anything. The guardrails scan is a signal: a finding never
 fails `lock`, and the matched text is never printed.
 
-The skill folders, their files and their frontmatter are untrusted text. Everything printed from them
-goes through `_clean`, which shows control and bidi characters escaped.
+The skill folders, their files and their frontmatter are untrusted text, and so are a lock file and a
+policy file a person may have edited. Everything printed from them goes through `_clean`, which shows
+control and bidi characters escaped.
 """
 
 from __future__ import annotations
@@ -141,7 +142,7 @@ def _print_locked(skill_lock: SkillLock, item: _Locked, lock: Path) -> None:
     elif diff.old_hash == diff.new_hash:
         typer.echo("  unchanged")
     else:
-        typer.echo(f"  changed: {diff.old_hash} -> {diff.new_hash}")
+        typer.echo(f"  changed: {_clean(diff.old_hash)} -> {diff.new_hash}")
     if item.old_path is not None and item.old_path != entry.path:
         typer.echo(f"  moved: {_clean(item.old_path)} -> {_clean(entry.path)}")
     for label, names in (("added", diff.added), ("removed", diff.removed), ("modified", diff.modified)):
@@ -303,7 +304,7 @@ def _show_lines(
     if skill.extra:
         lines.append(f"  other frontmatter keys: {_clean(', '.join(sorted(skill.extra)))}")
     lines.append(f"  folder: {_clean(entry.path)}")
-    lines.append(f"  hash: {entry.hash}")
+    lines.append(f"  hash: {_clean(entry.hash)}")
     if bundle.hash != entry.hash:
         lines.append(f"  current hash: {bundle.hash}")
     lines.append(f"  lock: {_clean(state)}")
@@ -316,7 +317,7 @@ def _show_lines(
         lines.append(f"    {_clean(_finding_line(finding))}")
 
     lines.append(f"  effective cap ({_clean(cap_source)}):")
-    lines.append(f"    tools: {', '.join(sorted(cap.tools)) or 'none'}")
+    lines.append(f"    tools: {_clean(', '.join(sorted(cap.tools))) or 'none'}")
     lines.append(f"    scripts: {'yes' if cap.scripts else 'no'}")
     lines.append(f"    env: {_clean(', '.join(cap.env)) or 'none'}")
     lines.append(f"    timeout: {cap.timeout_s}s")
@@ -425,7 +426,7 @@ def _ran_line(scan: Mapping[str, Any]) -> str:
     total = sum(by_severity.values()) + omitted
     if total == 0:
         return f"{files} scanned{skipped_text}, no findings"
-    parts = [f"{n} {severity}" for severity, n in sorted(by_severity.items(), key=_severity_key)]
+    parts = [f"{n} {_clean(severity)}" for severity, n in sorted(by_severity.items(), key=_severity_key)]
     if omitted:
         parts.append(f"{omitted} not listed")
     return f"{files} scanned{skipped_text}, {_count(total, 'finding')} ({', '.join(parts)})"

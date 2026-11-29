@@ -437,7 +437,7 @@ def test_verify_entry_must_name_the_skill_its_folder_holds(project: Path) -> Non
     assert "holds skill 'beta'" in result.output
 
 
-def test_verify_entry_outside_the_lock_folder_fails(project: Path, tmp_path: Path) -> None:
+def test_verify_entry_path_with_dotdot_is_a_malformed_lock(project: Path, tmp_path: Path) -> None:
     lock_file, _ = locked_project(project, "alpha")
     data = json.loads(lock_file.read_text())
     outside = make_skill(tmp_path / "elsewhere", "alpha", {"scripts/run.py": "print(1)\n"})
@@ -445,8 +445,34 @@ def test_verify_entry_outside_the_lock_folder_fails(project: Path, tmp_path: Pat
     lock_file.write_text(json.dumps(data))
     assert outside.is_dir()
     result = invoke("skills", "verify", "--lock", lock_file)
+    assert_clean_failure(result, 2)
+    assert "path" in result.output and "inside the lock file's folder" in result.output
+
+
+def test_verify_entry_reaching_outside_through_a_symlink_fails(project: Path, tmp_path: Path) -> None:
+    lock_file, _ = locked_project(project, "alpha")
+    data = json.loads(lock_file.read_text())
+    outside = make_skill(tmp_path / "elsewhere", "alpha", {"scripts/run.py": "print(1)\n"})
+    (project / "skills" / "link").symlink_to(outside.parent, target_is_directory=True)
+    data["skills"]["alpha"]["path"] = "skills/link/alpha"
+    lock_file.write_text(json.dumps(data))
+    result = invoke("skills", "verify", "--lock", lock_file)
     assert_clean_failure(result, 1)
     assert "not inside" in result.output
+
+
+@pytest.mark.parametrize("command", ["verify", "show"])
+def test_nul_in_a_lock_path_is_one_line_not_a_traceback(project: Path, command: str) -> None:
+    lock_file, _ = locked_project(project, "alpha")
+    data = json.loads(lock_file.read_text())
+    data["skills"]["alpha"]["path"] = "skills/alpha\u0000x"
+    lock_file.write_text(json.dumps(data))
+    args = ["skills", command, *(["alpha"] if command == "show" else []), "--lock", lock_file]
+    result = invoke(*args)
+    assert_clean_failure(result, 2)
+    assert len(result.output.strip().splitlines()) == 1
+    assert result.output.startswith("error: ")
+    assert "\x00" not in result.output
 
 
 def test_verify_does_not_scan(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -582,6 +608,28 @@ def test_show_lists_scan_findings_without_matched_text(project: Path) -> None:
     assert "notes.md" in result.output
     assert SECRET not in result.output
     assert "<|im_start|>" not in result.output
+
+
+OSC = "\x1b]0;owned\x07"
+
+
+def test_show_escapes_control_characters_from_the_lock_and_the_policy(project: Path, tmp_path: Path) -> None:
+    # The lock and the policy file are hand-editable: what show prints from them is escaped too.
+    lock_file = show_project(project)
+    data = json.loads(lock_file.read_text())
+    data["skills"]["alpha"]["scan"] = {
+        "ran": True,
+        "scanner": f"guardrails{OSC}",
+        "files_scanned": 2,
+        "findings": [{"rule": f"R{OSC}", "severity": f"high{OSC}", "where": "x", "detector": "d", "count": 1}],
+    }
+    lock_file.write_text(json.dumps(data))
+    policy = policy_file(tmp_path, "policy.json", {"skills": {"alpha": {"tools": [f"send{OSC}"]}}})
+    result = invoke("skills", "show", "alpha", "--lock", lock_file, "--policy", policy)
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in result.output and "\x07" not in result.output
+    assert "high\\x1b]0;owned\\x07" in result.output  # the severity count line
+    assert "send\\x1b]0;owned\\x07" in result.output  # the cap's tools
 
 
 def test_show_reports_drift_without_failing(project: Path) -> None:
