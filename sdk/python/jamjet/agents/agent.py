@@ -224,6 +224,11 @@ class Agent:
         # Agent Skills (preview). Imported only when used, so an agent without
         # skills runs none of this code and stays exactly as it was.
         self.skillset: SkillSet | None = None
+        if isinstance(skills, (str, bytes, os.PathLike)):
+            # One path, not a list: iterating it would read each character as a folder name.
+            raise TypeError(
+                f"skills= takes a list of folders, got {type(skills).__name__} {skills!r}; use skills=[...]"
+            )
         if skills:
             from jamjet.agentskills.skillset import SkillSet as _SkillSet  # noqa: PLC0415
 

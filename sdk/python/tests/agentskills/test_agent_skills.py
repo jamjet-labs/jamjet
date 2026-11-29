@@ -126,6 +126,14 @@ def test_no_skills_ignores_missing_lock(tmp_path: Path) -> None:
     assert agent.skillset is None
 
 
+@pytest.mark.parametrize("value", ["skills/invoice-pdf", Path("skills/invoice-pdf"), b"skills/invoice-pdf", ""])
+def test_skills_given_one_path_instead_of_a_list_is_a_type_error(tmp_path: Path, value: Any) -> None:
+    # A string would otherwise be read one character at a time as folder names.
+    make_skill(tmp_path / "skills", "invoice-pdf")
+    with pytest.raises(TypeError, match=r"skills= takes a list of folders"):
+        make_agent(skills=value, skills_lock=tmp_path / "skills.lock")
+
+
 # ---------------------------------------------------------------------------
 # lock checks at construction
 # ---------------------------------------------------------------------------
