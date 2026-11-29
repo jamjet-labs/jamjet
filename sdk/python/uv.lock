@@ -2096,7 +2096,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.0" },
     { name = "jamjet-engram", marker = "python_full_version >= '3.12' and extra == 'memory'", specifier = ">=0.1,<0.3" },
-    { name = "jamjet-guardrails", marker = "extra == 'skills'", specifier = ">=0.5.0" },
+    { name = "jamjet-guardrails", marker = "extra == 'skills'", specifier = ">=0.5.0,<0.7" },
     { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4" },
     { name = "langchain", marker = "extra == 'langchain'", specifier = ">=0.3,<2.0" },
     { name = "litellm", marker = "extra == 'model'", specifier = ">=1.50,<1.106" },

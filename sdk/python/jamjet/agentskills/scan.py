@@ -2,8 +2,8 @@
 The guardrails scan: a recorded signal over the text a skill puts in front of the model.
 
 This is NOT a gate. The scan runs JamJet's own `jamjet-guardrails` package (the optional extra
-`jamjet[skills]`, released 0.5.0 or later) and its detectors are pattern checks that can be bypassed.
-A clean scan says nothing was found, not that the text is safe. What keeps a skill in bounds is the
+`jamjet[skills]`, 0.5.0 up to but not including 0.7) and its detectors are pattern checks that can
+be bypassed. A clean scan says nothing was found, not that the text is safe. What keeps a skill in bounds is the
 operator's cap, the lock and the active-skill guard, not this.
 
 What it checks. The text goes through one chain, `Context(direction="input", origin="retrieved")`:
@@ -14,9 +14,9 @@ What it checks. The text goes through one chain, `Context(direction="input", ori
     url-exfiltration       data URIs, script-scheme links, query payloads, markdown-image exfiltration
     secrets                provider API keys, tokens and private keys
 
-It does not detect plain-English instructions ("ignore all previous instructions"): in 0.5.0 that
-is a classifier's job and the package ships none. The chain is fixed here on purpose; `pii`,
-`confusables` and the rest are noisy on ordinary skill text and are not part of this signal.
+It does not detect plain-English instructions ("ignore all previous instructions"): in 0.5.0 and
+0.6.0 that is a classifier's job and the package ships none. The chain is fixed here on purpose;
+`pii`, `confusables` and the rest are noisy on ordinary skill text and are not part of this signal.
 
 Findings are plain JSON, `{"rule", "severity", "where", "detector", "count"}`:
 
