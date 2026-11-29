@@ -24,8 +24,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from agentboundary import validate_receipt
+from agentboundary.hashing import compute_arguments_hash
 
 from jamjet.agents.agent import Agent
+from jamjet.agents.audit import AuditSigner, ChainError, verify_chain
+from jamjet.agents.receipts import agent_action_arguments
 from jamjet.agents.tool_runtime import ToolResolutionError, _resolve_tool, dispatch_tool_calls
 from jamjet.agentskills import parse_skill
 from jamjet.agentskills.bundle import bundle_of
@@ -692,6 +696,51 @@ async def test_run_durable_result_carries_skill_events_and_outputs(
     assert output["name"] == "invoice.pdf"
     assert output["out_dir"] == ".jamjet/skill-outputs/exec_1/call_b"
     assert (project / output["out_dir"] / "invoice.pdf").read_text() == "pdf INV-7"
+
+
+async def test_run_durable_audit_chain_has_skill_actions_and_the_receipt_names_the_skills(
+    project: Path, engine: StubEngine, fresh_worker: Callable[[], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JAMJET_AUDIT_SIGNING_KEY", "durable-audit-key")
+    agent = make_agent(project)
+    fresh_worker()
+    backend = ScriptedBackend(
+        [
+            [flat("call_a", "load_skill", name="invoice-pdf")],
+            [flat("call_b", SCRIPT, args=["INV-7"])],
+            [flat("call_c", "send_deposit", amount=500)],
+            "Your invoice is ready; I did not pay the deposit.",
+        ]
+    )
+
+    result = await agent.run_durable(
+        "Render invoice INV-7.", max_turns=4, drive=True, model=Model(backend=backend, ungoverned=True)
+    )
+
+    assert ("send_deposit", 500) not in CALLS
+    assert [(a.action_type, a.tool, a.decision) for a in result.audit] == [
+        ("tool_call", "load_skill", "allow"),
+        ("skill_load", "load_skill", "allow"),
+        ("tool_call", SCRIPT, "allow"),
+        ("skill_script", SCRIPT, "allow"),
+        ("skill_refusal", "send_deposit", "deny"),
+        ("agent_turn", None, "allow"),
+    ]
+    tag = skill_tag(agent, "invoice-pdf")
+    assert result.audit[2].metadata == {"active_skills": [tag]}
+    assert result.audit[3].metadata["exit_code"] == 0
+    assert result.audit[4].metadata["reason"] == "out-of-cap"
+    verify_chain(result.audit, AuditSigner(b"durable-audit-key"))
+    result.audit[3].metadata["exit_code"] = 1
+    with pytest.raises(ChainError) as caught:
+        verify_chain(result.audit, AuditSigner(b"durable-audit-key"))
+    assert caught.value.reason == "hash_mismatch"
+    # The turn receipt commits to the skills that were active.
+    args = agent_action_arguments(
+        agent_name="venue-booker", model=agent.model, prompt="Render invoice INV-7.", active_skills=[tag]
+    )
+    assert result.receipt["arguments_hash"] == compute_arguments_hash(args)
+    assert validate_receipt(result.receipt) == []
 
 
 # ---------------------------------------------------------------------------

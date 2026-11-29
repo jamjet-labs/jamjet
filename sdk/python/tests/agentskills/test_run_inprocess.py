@@ -156,8 +156,13 @@ def test_skill_steers_to_pay_deposit_refused_and_run_continues(project: Path) ->
     assert event["reason"] == "out-of-cap"
     assert event["call_id"] == "call_1_0"
     assert refused["active_skills"] == [f"venue-booking@{skill_hash(project, 'venue-booking')}"]
-    # The refusal is a tool call of the run, so the audit chain covers it.
-    assert [a.tool for a in result.audit if a.action_type == "tool_call"] == ["load_skill", "pay_deposit"]
+    # The audit chain records the refusal as a denial, and does not list pay_deposit as a tool call that ran.
+    assert [(a.action_type, a.tool, a.decision) for a in result.audit] == [
+        ("tool_call", "load_skill", "allow"),
+        ("skill_load", "load_skill", "allow"),
+        ("skill_refusal", "pay_deposit", "deny"),
+        ("agent_turn", None, "allow"),
+    ]
 
 
 def test_without_a_load_every_agent_tool_runs(project: Path) -> None:

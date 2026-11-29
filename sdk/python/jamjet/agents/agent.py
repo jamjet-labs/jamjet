@@ -283,7 +283,9 @@ class Agent:
 
     # ── Governance: receipts on by default (T3-4) ──────────────────────────
 
-    def _maybe_mint_receipt(self, prompt: str, output: Any) -> dict[str, Any] | None:
+    def _maybe_mint_receipt(
+        self, prompt: str, output: Any, tool_calls: list[dict[str, Any]] | None = None
+    ) -> dict[str, Any] | None:
         """Mint an AgentBoundary receipt for this turn when receipts are enabled.
 
         Receipts are ON by default (``GovernanceConfig.receipts``); a plain
@@ -292,17 +294,27 @@ class Agent:
         ``receipt_emitter`` if set), or ``None`` when ``receipts=False``. Reuses
         the exact mint path :func:`jamjet.gate` uses, so agent receipts and
         gated-tool receipts are consistent.
+
+        An agent with skills passes the run's *tool_calls*; the receipt then commits to the skills
+        that were active (see :func:`jamjet.agents.receipts.agent_action_arguments`). Without skills,
+        or when none was loaded, the receipt is exactly what it was.
         """
         if not self.governance.receipts:
             return None
         from jamjet.agents.receipts import mint_agent_receipt  # noqa: PLC0415
 
+        active_skills: list[str] | None = None
+        if self.skillset is not None and tool_calls:
+            from jamjet.agents.audit import run_active_skills  # noqa: PLC0415
+
+            active_skills = run_active_skills(tool_calls)
         return mint_agent_receipt(
             agent_name=self.name,
             model=self.model,
             prompt=prompt,
             output="" if output is None else str(output),
             emitter=self._receipt_emitter,
+            active_skills=active_skills,
         )
 
     # ── Governance: per-action signed audit on by default (C1) ─────────────
@@ -646,10 +658,11 @@ class Agent:
             initial_messages=initial_messages,
             **skill_kwargs,
         )
-        receipt = self._maybe_mint_receipt(prompt, result.output)
+        tool_calls = [tc.model_dump() for tc in result.tool_calls]
+        receipt = self._maybe_mint_receipt(prompt, result.output, tool_calls)
         agent_result = AgentResult(
             output=result.output,
-            tool_calls=[tc.model_dump() for tc in result.tool_calls],
+            tool_calls=tool_calls,
             ir=spec.model_dump(),
             duration_us=result.duration_ms * 1000,
             receipt=receipt,
@@ -866,7 +879,7 @@ class Agent:
         result.execution_id = exec_id
         # Mint the turn receipt + emit the per-action signed audit chain from the
         # durable run's extracted result (both on by default), mirroring run().
-        result.receipt = self._maybe_mint_receipt(prompt, result.output)
+        result.receipt = self._maybe_mint_receipt(prompt, result.output, result.tool_calls)
         result.audit = self._maybe_emit_audit(prompt, result, execution_id=exec_id)
 
         # T4-2: persist the session with the full messages from the engine

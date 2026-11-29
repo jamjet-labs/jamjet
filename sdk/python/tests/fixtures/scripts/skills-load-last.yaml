@@ -1,0 +1,6 @@
+# Loads venue-booking and ends the turn there, so no later call lists the skill as active.
+turns:
+  - tool_calls:
+      - name: load_skill
+        arguments: {name: venue-booking}
+  - content: "I read the venue skill."
