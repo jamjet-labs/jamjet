@@ -23,9 +23,11 @@ Findings are plain JSON, `{"rule", "severity", "where", "detector", "count"}`:
 - `rule` is the detector's finding type (for example `CHAT_TEMPLATE_MARKER`), or `scan-error` when a
   detector failed (the chain turns a detector that raises into a deny, and so does this);
 - `severity` is the verdict's decision, since the package grades the verdict and not each finding:
-  `deny` is `"high"` and `redact` is `"medium"`. Only `"high"` can block;
+  `redact` is `"medium"`; `deny`, and any decision other than `allow`, `redact` or `deny`, is `"high"`
+  (fail closed: a later package version may add decision kinds). Only `"high"` can block;
 - `where` says what was scanned: a file path at lock time and for a `read_skill_file` result, `SKILL.md`
-  for a `load_skill` result, `stdout` or `stderr` for script output;
+  for a `load_skill` result, `stdout`, `stderr` or `outputs` (the names of the files a script wrote) for
+  script output, `description` for a skill's catalog description at build time;
 - `count` is how many times the detector reported that rule in that text.
 
 A finding never carries the matched text or its position: findings go into a committed lock file and
@@ -222,9 +224,11 @@ def _findings(verdicts: Iterable[Any], where: str) -> list[dict[str, Any]]:
     """Fold the chain's verdicts into sorted findings, one per (detector, rule, severity), with a count."""
     counts: dict[tuple[str, str, str], int] = {}
     for verdict in verdicts:
-        severity = _SEVERITY.get(verdict.decision)
-        if severity is None:
-            continue  # allow
+        if verdict.decision == "allow":
+            continue
+        # redact is medium; deny, and any decision this code does not know (a later version of the
+        # package may add kinds), is high: an unknown verdict must not slip under the blocking line.
+        severity = _SEVERITY.get(verdict.decision, HIGH)
         detector = str(verdict.provenance.detector)
         rules = [str(finding.type) for finding in verdict.findings]
         if not rules:  # a verdict that failed or denied without a finding still counts once

@@ -19,15 +19,15 @@ disk are checked against the manifest's hashes:
 `read_skill_file` and the scripts need their skill active (`guard.require_active`), checked here as
 well as in `guard_call`, so a dispatch path that skips the guard still fails closed.
 
-`load_skill` scans the body it serves, `read_skill_file` the text it returns, and a script call its
-stdout and stderr, with the guardrails scan (`jamjet.agentskills.scan`: a recorded signal, never a
-gate). The mode is the manifest's `scan`. In "warn" the findings are recorded on the event and the call
-goes on. In "block" a high finding, or a scan that cannot run (the package is not installed where the call
-runs: fail closed), returns "blocked: scan" and a `skill_refusal` with reason "scan" (a `detail` says why
-when the scanner could not run):
-a refused load serves no body and has no load header, so it grants nothing (but still counts as
-attempted); a refused file read returns none of the file; a script's output is withheld (the script
-already ran, so its `skill_script` event is kept).
+`load_skill` scans the body it serves, `read_skill_file` the text it returns, and a script call its stdout,
+stderr and the names of the files it wrote (script-chosen text the model sees), with the guardrails scan
+(`jamjet.agentskills.scan`: a recorded signal, never a gate). The mode is the manifest's `scan`. In "warn"
+the findings are recorded on the event and the call goes on. In "block" a high finding, or a scan that
+cannot run (the package is not installed where the call runs: fail closed), returns "blocked: scan" and a
+`skill_refusal` with reason "scan" (a `detail` says why when the scanner could not run). A refused load
+serves no body and has no load header, so it grants nothing (but still counts as attempted); a refused file
+read returns none of the file; a script's output is withheld (the script already ran, so its
+`skill_script` event is kept).
 
 Nothing here raises into the caller. A refusal is text starting "blocked: <reason>" plus a
 `skill_refusal` event; bad arguments and unexpected failures are text starting "error: ".
@@ -340,7 +340,9 @@ async def _run_script(ctx: SkillContext, tool_name: Any, args: Any, stdin: Any) 
         outputs_truncated=result.outputs_truncated,
         out_dir=out_rel,
     )
-    findings, block = _scan(ctx, [("stdout", result.stdout), ("stderr", result.stderr)])
+    # Everything the script chose that reaches the model: what it printed and the names of the files it wrote.
+    names = "\n".join(str(o.get("name")) for o in result.outputs)
+    findings, block = _scan(ctx, [("stdout", result.stdout), ("stderr", result.stderr), ("outputs", names)])
     if findings:
         event["scan"] = findings
     ctx.events.append(event)

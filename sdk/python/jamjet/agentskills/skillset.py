@@ -16,6 +16,8 @@ first failure, so a bad skill never reaches a run:
 `policy["skills_scan"]` ("warn" by default, or "block") is read before any folder is checked; any
 other value raises `SkillCapError`, and so does "block" when `jamjet-guardrails` is not installed
 (a blocking policy that could scan nothing would be a silent no-op). It becomes `manifest["scan"]`.
+In "block" mode each skill's description, which `catalog_text` puts in the system prompt, is scanned too:
+a high finding (or a scan that cannot run) raises `SkillCapError` naming the skill. "warn" builds as before.
 
 Script tools: a file directly in the skill's `scripts/` folder (not in a subfolder, not a dotfile)
 is a script when its name ends in `.py` or `.sh` or it has an exec bit. Its tool name is
@@ -61,7 +63,7 @@ from jamjet.agentskills import SkillCapError, SkillSpecError
 from jamjet.agentskills.bundle import Bundle, bundle_of
 from jamjet.agentskills.caps import SkillCap, base_tools, cap_for, expand_skill_patterns, requested_gap
 from jamjet.agentskills.lock import SkillLock
-from jamjet.agentskills.scan import ScanMode, available, scan_mode
+from jamjet.agentskills.scan import NOT_RUN, ScanMode, available, has_high, scan_mode, scan_text
 from jamjet.agentskills.spec import AgentSkill, parse_skill
 
 if TYPE_CHECKING:
@@ -154,6 +156,8 @@ class SkillSet:
 
         loaded: dict[str, LoadedSkill] = {}
         for skill, bundle in parsed:
+            if scan == "block":
+                _check_description(skill)
             cap = cap_for(policy, skill.name)
             _check_env(skill.name, cap.env)
             all_scripts = _scripts_of(skill, bundle)
@@ -269,6 +273,23 @@ def _strict(policy: Mapping[str, Any] | None) -> bool:
     if not isinstance(value, bool):
         raise SkillCapError("policy skills_strict must be true or false")
     return value
+
+
+def _check_description(skill: AgentSkill) -> None:
+    """Refuse (`SkillCapError`) a skill whose catalog description the scan flags or cannot scan, in "block" mode."""
+    text = " ".join(skill.description.split())  # the text `catalog_text` shows the model
+    findings = scan_text(text, where="description")
+    if any(finding["rule"] == NOT_RUN for finding in findings):
+        raise SkillCapError(
+            f"skill {skill.name!r}: its description goes into the system prompt and could not be scanned "
+            f'({findings[0].get("detail")}); policy skills_scan is "block" (use "warn" to build anyway)'
+        )
+    if has_high(findings):
+        rules = ", ".join(sorted({str(f["rule"]) for f in findings if f["severity"] == "high"}))
+        raise SkillCapError(
+            f"skill {skill.name!r}: its description goes into the system prompt and the guardrails scan flagged "
+            f'it as high severity ({rules}); policy skills_scan is "block" (use "warn" to build anyway)'
+        )
 
 
 def _check_env(name: str, env: tuple[str, ...]) -> None:
