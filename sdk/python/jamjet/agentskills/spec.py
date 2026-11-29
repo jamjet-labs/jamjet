@@ -68,8 +68,8 @@ def _parse(folder: Path, data: bytes | None) -> AgentSkill:
     if not folder.is_dir():
         raise SkillSpecError(f"{folder}: skill folder not found")
     skill_md = folder / SKILL_FILE
-    if data is None and not skill_md.is_file():
-        raise SkillSpecError(f"{skill_md}: {SKILL_FILE} not found")
+    if data is None and not _has_skill_file(folder):
+        raise skill_file_missing(skill_md)
 
     try:
         # utf-8-sig drops a leading BOM.
@@ -107,6 +107,23 @@ def _parse(folder: Path, data: bytes | None) -> AgentSkill:
         extra={str(key): value for key, value in data.items() if key not in _KNOWN_KEYS},
         scripts=_list_scripts(folder),
     )
+
+
+def skill_file_missing(skill_md: Path) -> SkillSpecError:
+    """The error for a skill folder with no file named exactly SKILL.md."""
+    return SkillSpecError(f"{skill_md}: {SKILL_FILE} not found; the file must be named exactly {SKILL_FILE}")
+
+
+def _has_skill_file(folder: Path) -> bool:
+    """True when `folder` lists a regular file named exactly SKILL.md.
+
+    The listing is checked, not just `is_file()`: a case-insensitive disk opens `skill.md` as SKILL.md,
+    but the lock hashes the file under the name it has on disk.
+    """
+    try:
+        return SKILL_FILE in os.listdir(folder) and (folder / SKILL_FILE).is_file()
+    except OSError:
+        return False
 
 
 def _split_frontmatter(text: str, where: Path) -> tuple[str, str]:

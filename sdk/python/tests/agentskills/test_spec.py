@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -258,6 +259,17 @@ def test_missing_folder_or_skill_md_raises(tmp_path: Path) -> None:
     empty.mkdir()
     with pytest.raises(SkillSpecError, match="SKILL.md"):
         parse_skill(empty)
+
+
+def test_skill_md_must_be_named_exactly(tmp_path: Path) -> None:
+    # On a case-insensitive disk `SKILL.md` opens `skill.md`; the folder lists the name it was written with.
+    folder = tmp_path / "invoice-pdf"
+    folder.mkdir()
+    (folder / "skill.md").write_text("---\nname: invoice-pdf\ndescription: Fill invoices.\n---\n# Body\n")
+    assert "skill.md" in os.listdir(folder)
+
+    with pytest.raises(SkillSpecError, match="named exactly SKILL.md"):
+        parse_skill(folder)
 
 
 @pytest.mark.parametrize(

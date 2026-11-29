@@ -185,6 +185,18 @@ def test_bundle_checked_before_parse(tmp_path: Path) -> None:
         SkillSet.build([folder], tmp_path / "skills.lock", None)
 
 
+def test_skill_md_in_lower_case_is_refused_at_build(tmp_path: Path) -> None:
+    # A case-insensitive disk opens `skill.md` as SKILL.md, but the lock hashed it under its own name,
+    # so there is no SKILL.md digest to check the text against: the build refuses instead of parsing it.
+    folder = tmp_path / "skills" / "invoice-pdf"
+    folder.mkdir(parents=True)
+    (folder / "skill.md").write_text("---\nname: invoice-pdf\ndescription: Fill invoices.\n---\n# Body\n")
+    assert "skill.md" in os.listdir(folder)
+
+    with pytest.raises(SkillSpecError, match="named exactly SKILL.md"):
+        SkillSet.build([folder], tmp_path / "skills.lock", None)
+
+
 def test_missing_folder_is_spec_error(tmp_path: Path) -> None:
     with pytest.raises(SkillSpecError, match="not found"):
         make_agent(skills=[tmp_path / "skills" / "nope"], skills_lock=tmp_path / "skills.lock")

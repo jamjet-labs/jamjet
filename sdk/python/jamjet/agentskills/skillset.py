@@ -65,7 +65,7 @@ from jamjet.agentskills.bundle import Bundle, bundle_of, verify_file
 from jamjet.agentskills.caps import SkillCap, base_tools, cap_for, expand_skill_patterns, requested_gap
 from jamjet.agentskills.lock import SkillLock
 from jamjet.agentskills.scan import NOT_RUN, ScanMode, available, has_high, scan_mode, scan_text
-from jamjet.agentskills.spec import SKILL_FILE, AgentSkill, parse_skill, parse_skill_bytes
+from jamjet.agentskills.spec import SKILL_FILE, AgentSkill, parse_skill_bytes, skill_file_missing
 
 if TYPE_CHECKING:
     from jamjet.tools.decorators import ToolDefinition
@@ -265,12 +265,13 @@ def parse_bundled(folder: Path, bundle: Bundle) -> AgentSkill:
 
     SKILL.md is read once more and checked against the digest `bundle_of` recorded, so a file changed
     since it was hashed raises `SkillLockError` and the text parsed is the text the bundle hash covers.
-    With no SKILL.md in the bundle, `parse_skill` reports it missing.
+    With no file named exactly SKILL.md in the bundle this raises `SkillSpecError`: nothing unhashed is
+    parsed, so a `skill.md` that a case-insensitive disk would open as SKILL.md is refused.
     """
     digest = bundle.files.get(SKILL_FILE)
     try:
         if digest is None:
-            return parse_skill(folder)
+            raise skill_file_missing(Path(os.path.abspath(folder)) / SKILL_FILE)
         return parse_skill_bytes(folder, verify_file(Path(os.path.abspath(folder)), SKILL_FILE, digest))
     except OSError as exc:
         raise SkillSpecError(f"{folder}: cannot read skill: {exc}") from exc

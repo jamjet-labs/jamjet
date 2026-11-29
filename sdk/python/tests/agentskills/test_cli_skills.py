@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -188,6 +189,19 @@ def test_lock_refuses_invalid_skill_md(project: Path) -> None:
     result = invoke(*lock_args(folder, project / "skills.lock"))
     assert_clean_failure(result, 2)
     assert "must match its folder name" in result.output
+
+
+def test_lock_refuses_skill_md_in_lower_case(project: Path) -> None:
+    folder = project / "skills" / "alpha"
+    folder.mkdir()
+    (folder / "skill.md").write_text("---\nname: alpha\ndescription: x\n---\n# Body\n")
+    assert "skill.md" in os.listdir(folder)
+
+    result = invoke(*lock_args(folder, project / "skills.lock"))
+
+    assert_clean_failure(result, 2)
+    assert "named exactly SKILL.md" in result.output
+    assert not (project / "skills.lock").exists()
 
 
 def test_lock_refuses_missing_folder(project: Path) -> None:
