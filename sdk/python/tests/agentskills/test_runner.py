@@ -628,6 +628,7 @@ async def test_files_written_land_in_out_dir_and_are_listed(tmp_path: Path, out_
         {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         for name, data in sorted(payloads.items())
     ]
+    assert result.outputs_truncated is False
     for name, data in payloads.items():
         assert (out_dir / name).read_bytes() == data
 
@@ -636,6 +637,7 @@ async def test_no_files_means_an_empty_output_list(tmp_path: Path, out_dir: Path
     skill = make_skill(tmp_path, {"scripts/quiet.py": "print('hi')\n"})
     result = await run(request(skill, "scripts/quiet.py", out_dir))
     assert result.outputs == []
+    assert result.outputs_truncated is False
 
 
 async def test_outputs_are_listed_after_a_timeout(tmp_path: Path, out_dir: Path) -> None:
@@ -646,6 +648,172 @@ async def test_outputs_are_listed_after_a_timeout(tmp_path: Path, out_dir: Path)
     result = await run(request(skill, "scripts/slow.py", out_dir, timeout_s=1))
     assert result.timed_out is True
     assert [o["name"] for o in result.outputs] == ["partial.txt"]
+
+
+MIB = 1024 * 1024
+
+
+def sparse_file_script(sizes: dict[str, int]) -> str:
+    """A script that creates sparse files of the given sizes: no real bytes written, so it runs at once."""
+    lines = ["import os"]
+    for name, size in sizes.items():
+        lines.append(f"f = open({name!r}, 'wb'); f.truncate({size}); f.close()")
+    return "\n".join(lines) + "\n"
+
+
+async def test_sparse_huge_file_is_listed_not_hashed(tmp_path: Path, out_dir: Path) -> None:
+    # An 8 GiB sparse file costs the script nothing; reading it would cost the runner many seconds.
+    skill = make_skill(tmp_path, {"scripts/big.py": sparse_file_script({"big.bin": 8 * 1024 * MIB})})
+    started = time.monotonic()
+    result = await run(request(skill, "scripts/big.py", out_dir, timeout_s=1))
+    elapsed = time.monotonic() - started
+    assert result.exit_code == 0, result.stderr
+    assert result.outputs == [{"name": "big.bin", "size": 8 * 1024 * MIB, "sha256": None}]
+    assert result.outputs_truncated is True
+    assert elapsed < 2, f"run() took {elapsed:.1f}s with timeout_s=1"
+    assert result.duration_ms < 2000
+
+
+async def test_file_at_the_hash_cap_is_hashed_and_one_byte_over_is_not(tmp_path: Path, out_dir: Path) -> None:
+    sizes = {"at-cap.bin": 10 * MIB, "over-cap.bin": 10 * MIB + 1}
+    skill = make_skill(tmp_path, {"scripts/sizes.py": sparse_file_script(sizes)})
+    result = await run(request(skill, "scripts/sizes.py", out_dir))
+    assert result.outputs == [
+        {"name": "at-cap.bin", "size": 10 * MIB, "sha256": hashlib.sha256(bytes(10 * MIB)).hexdigest()},
+        {"name": "over-cap.bin", "size": 10 * MIB + 1, "sha256": None},
+    ]
+    assert result.outputs_truncated is True
+
+
+async def test_total_hash_budget_is_50_mib(tmp_path: Path, out_dir: Path) -> None:
+    # Six files of 9 MiB: five fit in 50 MiB (45 MiB), the sixth would make 54 MiB, so it is listed unhashed.
+    sizes = {f"part-{i}.bin": 9 * MIB for i in range(6)}
+    skill = make_skill(tmp_path, {"scripts/parts.py": sparse_file_script(sizes)})
+    result = await run(request(skill, "scripts/parts.py", out_dir))
+    assert [o["name"] for o in result.outputs] == sorted(sizes)
+    hashed = [o for o in result.outputs if o["sha256"] is not None]
+    unhashed = [o for o in result.outputs if o["sha256"] is None]
+    assert [o["name"] for o in hashed] == [f"part-{i}.bin" for i in range(5)]
+    assert [o["name"] for o in unhashed] == ["part-5.bin"]
+    assert unhashed[0]["size"] == 9 * MIB
+    assert result.outputs_truncated is True
+
+
+async def test_101_files_list_100_and_mark_truncated(tmp_path: Path, out_dir: Path) -> None:
+    skill = make_skill(
+        tmp_path,
+        {"scripts/many.py": "for i in range(101):\n    open(f'f{i:03d}.txt', 'w').write(str(i))\n"},
+    )
+    result = await run(request(skill, "scripts/many.py", out_dir))
+    assert result.exit_code == 0, result.stderr
+    assert [o["name"] for o in result.outputs] == [f"f{i:03d}.txt" for i in range(100)]
+    assert all(o["sha256"] is not None for o in result.outputs)
+    assert result.outputs_truncated is True
+
+
+async def test_exactly_100_files_are_all_listed_and_not_truncated(tmp_path: Path, out_dir: Path) -> None:
+    skill = make_skill(
+        tmp_path,
+        {"scripts/many.py": "for i in range(100):\n    open(f'f{i:03d}.txt', 'w').write(str(i))\n"},
+    )
+    result = await run(request(skill, "scripts/many.py", out_dir))
+    assert len(result.outputs) == 100
+    assert result.outputs_truncated is False
+
+
+async def test_non_regular_files_do_not_count_toward_the_100(tmp_path: Path, out_dir: Path) -> None:
+    skill = make_skill(
+        tmp_path,
+        {
+            "scripts/mixed.py": (
+                "import os\n"
+                "for i in range(100):\n"
+                "    open(f'f{i:03d}.txt', 'w').write('x')\n"
+                "for i in range(5):\n"
+                "    os.symlink('/etc/hosts', f'link{i}')\n"
+                "    os.mkfifo(f'fifo{i}')\n"
+            )
+        },
+    )
+    result = await run(request(skill, "scripts/mixed.py", out_dir))
+    assert len(result.outputs) == 100
+    assert result.outputs_truncated is False
+
+
+def test_describe_never_reads_past_the_size_it_saw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A file that grows on every read (a background child still appending). The runner may read only the
+    # `size` bytes fstat reported when it opened the file, then stop.
+    path = tmp_path / "growing.bin"
+    path.write_bytes(b"a" * 1000)
+    real_read = os.read
+    calls = {"n": 0}
+
+    def growing_read(fd: int, n: int) -> bytes:
+        calls["n"] += 1
+        assert calls["n"] < 50, "read loop did not stop at the size fstat reported"
+        data = real_read(fd, n)
+        with open(path, "ab") as appender:
+            appender.write(b"b" * 1000)
+        return data
+
+    monkeypatch.setattr(os, "read", growing_read)
+    entry, hashed, capped = runner_mod._describe(str(path), "growing.bin", runner_mod.MAX_HASH_TOTAL_BYTES)
+    monkeypatch.undo()
+    assert entry == {"name": "growing.bin", "size": 1000, "sha256": hashlib.sha256(b"a" * 1000).hexdigest()}
+    assert (hashed, capped) == (1000, False)
+
+
+def test_describe_reports_a_file_that_shrank_by_what_it_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "shrinking.bin"
+    path.write_bytes(b"c" * 1000)
+    real_read = os.read
+
+    def shrinking_read(fd: int, n: int) -> bytes:
+        os.truncate(path, 400)
+        return real_read(fd, n)
+
+    monkeypatch.setattr(os, "read", shrinking_read)
+    entry, hashed, _capped = runner_mod._describe(str(path), "shrinking.bin", runner_mod.MAX_HASH_TOTAL_BYTES)
+    monkeypatch.undo()
+    assert entry == {"name": "shrinking.bin", "size": 400, "sha256": hashlib.sha256(b"c" * 400).hexdigest()}
+    assert hashed == 400
+
+
+async def test_a_file_still_growing_in_the_background_cannot_stall_the_run(
+    tmp_path: Path, out_dir: Path, leftover_pids: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The writer is a descendant in its own session, so the group kill cannot stop it. It keeps
+    # appending while the runner lists the outputs.
+    monkeypatch.setattr(runner_mod, "_DRAIN_GRACE_S", 0.3)
+    skill = make_skill(
+        tmp_path,
+        {
+            "scripts/grow.py": """\
+                import os, subprocess, sys, time
+                writer = (
+                    "import time\\n"
+                    "f = open('grow.bin', 'ab')\\n"
+                    "while f.tell() < 96 * 1024 * 1024:\\n"
+                    "    f.write(b'x' * 65536); f.flush()\\n"
+                    "    time.sleep(0.0005)\\n"
+                )
+                daemon = subprocess.Popen([sys.executable, "-c", writer], start_new_session=True)
+                print(daemon.pid, flush=True)
+                while not os.path.exists("grow.bin") or os.path.getsize("grow.bin") < 12 * 1024 * 1024:
+                    time.sleep(0.01)
+            """
+        },
+    )
+    started = time.monotonic()
+    result = await run(request(skill, "scripts/grow.py", out_dir, timeout_s=30))
+    elapsed = time.monotonic() - started
+    leftover_pids.append(int(result.stdout))
+    assert result.exit_code == 0, result.stderr
+    assert elapsed < 8
+    assert [o["name"] for o in result.outputs] == ["grow.bin"]
+    assert result.outputs[0]["size"] > 10 * MIB
+    assert result.outputs[0]["sha256"] is None
+    assert result.outputs_truncated is True
 
 
 async def test_skill_folder_unchanged_after_run(tmp_path: Path, out_dir: Path) -> None:
@@ -698,6 +866,7 @@ async def test_bad_script_paths_are_refused(tmp_path: Path, out_dir: Path, scrip
     assert needle in result.stderr
     assert result.stdout == ""
     assert result.outputs == []
+    assert result.outputs_truncated is False
     assert "escaped" not in result.stdout
 
 

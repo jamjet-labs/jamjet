@@ -32,7 +32,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -41,6 +41,15 @@ from jamjet.agentskills.caps import MAX_TIMEOUT_S, MIN_TIMEOUT_S
 
 MAX_OUTPUT_BYTES = 64 * 1024
 """Cap on each of stdout and stderr: 64 KB."""
+
+MAX_OUTPUT_FILES = 100
+"""At most this many output files are listed; listing stops there."""
+
+MAX_HASH_FILE_BYTES = 10 * 1024 * 1024
+"""A file is hashed only if it is at most 10 MiB; a bigger one is listed with `sha256` None."""
+
+MAX_HASH_TOTAL_BYTES = 50 * 1024 * 1024
+"""At most 50 MiB are hashed across all the files of one call; later files are listed with `sha256` None."""
 
 _HASH_CHUNK = 1024 * 1024
 _DRAIN_GRACE_S = 2.0
@@ -75,8 +84,11 @@ class ScriptResult:
 
     `exit_code` is None when the script never started (refused, or could not be started; `stderr` says why).
     A script killed by a signal, the timeout's SIGKILL included, has a negative exit code. `outputs` lists
-    every regular file under `out_dir` after the run as `{"name": relposix, "size": int, "sha256": hex}`,
-    sorted by name.
+    the regular files under `out_dir` after the run as `{"name": relposix, "size": int, "sha256": hex | None}`,
+    sorted by name. Listing is bounded so it cannot outlast the timeout: at most `MAX_OUTPUT_FILES` files;
+    a file is hashed only if it is at most `MAX_HASH_FILE_BYTES` and the call's hashing stays within
+    `MAX_HASH_TOTAL_BYTES`, otherwise its `sha256` is None. `outputs_truncated` is True when any of these
+    bounds was hit.
     """
 
     exit_code: int | None
@@ -86,6 +98,7 @@ class ScriptResult:
     duration_ms: int
     timed_out: bool
     outputs: list[dict[str, Any]]
+    outputs_truncated: bool = False
 
 
 @runtime_checkable
@@ -158,8 +171,8 @@ class SubprocessRunner:
             _kill_group(transport.get_pid())
             await _settle(transport, child)
 
+        outputs, outputs_truncated = await asyncio.to_thread(_list_outputs, plan.work)
         duration_ms = int((time.monotonic() - started) * 1000)
-        outputs = await asyncio.to_thread(_list_outputs, plan.work)
         return ScriptResult(
             exit_code=transport.get_returncode(),
             stdout=_decode(child.out),
@@ -168,6 +181,7 @@ class SubprocessRunner:
             duration_ms=duration_ms,
             timed_out=timed_out,
             outputs=outputs,
+            outputs_truncated=outputs_truncated,
         )
 
 
@@ -334,38 +348,74 @@ async def _settle(transport: asyncio.SubprocessTransport, child: _Child) -> None
 # ---------------------------------------------------------------------------------------------
 
 
-def _list_outputs(work: Path) -> list[dict[str, Any]]:
-    """Every regular file under `work` as {name, size, sha256}, sorted by name.
+def _list_outputs(work: Path) -> tuple[list[dict[str, Any]], bool]:
+    """The regular files under `work` as {name, size, sha256}, sorted by name, and whether a bound was hit.
 
-    Symlinks and special files (a script may leave either) are skipped, never followed. A file that cannot
-    be read is skipped too.
+    The work is bounded, because a script can leave a sparse 8 GiB file or a file a background process
+    keeps appending to: at most `MAX_OUTPUT_FILES` files are listed, a file is hashed only up to
+    `MAX_HASH_FILE_BYTES` (never past the size it had when opened) and `MAX_HASH_TOTAL_BYTES` in all. A file
+    that is not hashed is still listed, with `sha256` None. Files are visited in sorted path order, so the
+    first 100 are the same every time. Symlinks and special files (a script may leave either) are skipped,
+    never followed, and do not count toward the limit. A file that cannot be read is skipped too.
     """
     found: list[dict[str, Any]] = []
-    for dirpath, _dirnames, filenames in os.walk(work):  # os.walk does not descend into symlinked folders
-        for filename in filenames:
+    truncated = False
+    hashed_total = 0
+    for path, rel in _walk_files(work):
+        if len(found) >= MAX_OUTPUT_FILES:
+            truncated = True
+            break
+        entry, hashed, capped = _describe(path, rel, MAX_HASH_TOTAL_BYTES - hashed_total)
+        if entry is None:
+            continue
+        hashed_total += hashed
+        truncated = truncated or capped
+        found.append(entry)
+    return sorted(found, key=lambda entry: entry["name"]), truncated
+
+
+def _walk_files(work: Path) -> Iterator[tuple[str, str]]:
+    """(path, relative path) of each regular file under `work`, in sorted order, never following a symlink."""
+    for dirpath, dirnames, filenames in os.walk(work):  # os.walk does not descend into symlinked folders
+        dirnames.sort()
+        for filename in sorted(filenames):
             path = os.path.join(dirpath, filename)
-            entry = _describe(path, os.path.relpath(path, work))
-            if entry is not None:
-                found.append(entry)
-    return sorted(found, key=lambda entry: entry["name"])
+            try:
+                is_file = stat.S_ISREG(os.lstat(path).st_mode)
+            except OSError:
+                continue
+            if is_file:
+                yield path, os.path.relpath(path, work)
 
 
-def _describe(path: str, rel: str) -> dict[str, Any] | None:
+def _describe(path: str, rel: str, budget: int) -> tuple[dict[str, Any] | None, int, bool]:
+    """One output file: (entry or None if unreadable, bytes hashed, whether a bound kept it from being hashed).
+
+    The file is hashed only if its size (from fstat on the open file) is within `MAX_HASH_FILE_BYTES` and
+    `budget`. It is read for at most that many bytes, so a file that keeps growing cannot keep us reading.
+    """
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
-        return None
+        return None, 0, False
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        digest = hashlib.sha256()
-        size = 0
-        while chunk := os.read(fd, _HASH_CHUNK):
-            digest.update(chunk)
-            size += len(chunk)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None, 0, False
+        size = info.st_size
+        sha256: str | None = None
+        capped = size > MAX_HASH_FILE_BYTES or size > budget
+        hashed = 0
+        if not capped:
+            digest = hashlib.sha256()
+            while hashed < size and (chunk := os.read(fd, min(_HASH_CHUNK, size - hashed))):
+                digest.update(chunk)
+                hashed += len(chunk)
+            size = hashed  # a file that shrank meanwhile: size and sha256 describe the same bytes
+            sha256 = digest.hexdigest()
     except OSError:
-        return None
+        return None, 0, False
     finally:
         os.close(fd)
     name = rel.replace(os.sep, "/").encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-    return {"name": name, "size": size, "sha256": digest.hexdigest()}
+    return {"name": name, "size": size, "sha256": sha256}, hashed, capped
