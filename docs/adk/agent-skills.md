@@ -19,9 +19,9 @@ JamJet loads skills as the standard describes, and adds four things:
   skill changed since it was locked.
 - **Caps.** A skill's `allowed-tools` is a request. Your policy decides which tools a skill may use,
   whether its scripts run, which environment variables they see and how long they may take.
-- **The active-skill rule.** While a skill is loaded, the agent may call only the tools its cap and
-  your base tools allow. If a skill's text steers the model toward another tool, such as a payment
-  tool, that call is refused and the run goes on.
+- **The active-skill rule.** Once the model loads a skill, for the rest of the run the agent may
+  call only the tools its cap and your base tools allow. If a skill's text steers the model toward
+  another tool, such as a payment tool, that call is refused and the run goes on.
 - **Audit.** Every load, file read, script run and refusal is an entry in the agent's audit chain,
   with the skill's hash. The chain is signed when `JAMJET_AUDIT_SIGNING_KEY` is set.
 
@@ -163,6 +163,12 @@ Skills are shown in steps, as the standard describes:
 4. Each script the cap exposes is its own tool, `skill__<skill>__<script stem>`. It takes `args`, a
    list of strings, and an optional `stdin` string.
 
+These tool names are reserved: `load_skill`, `read_skill_file` and any name that starts with
+`skill__`. An agent with skills refuses an agent tool with one of them (`SkillSpecError`). Building
+an agent with skills also registers its skill tools in JamJet's tool registry, which the whole
+Python process shares, so do not give any other `@tool` in that process one of these names, even on
+an agent without skills.
+
 Public skills say "run `python scripts/x.py`". JamJet gives the model no shell, so the catalog tells
 it that "run scripts/<file>" means calling `skill__<skill>__<file stem>`. The skill folder stays as it
 is. The tests copy three skills unchanged from
@@ -264,14 +270,20 @@ Caps are read once, when the agent is built, and only when `policy=` is a `dict`
 
 ## The active-skill rule
 
-A skill counts as active from the moment the model calls `load_skill` for it. While one or more
-skills are active, an agent tool runs only if it is in the union of the active skills' `tools` caps
-or in `skills_base_tools`. Any other call gets the tool result `blocked: out-of-cap: ...`, an audit
-entry, and the run goes on. With no skill loaded, every agent tool is allowed as before.
+The rule narrows the agent's tools from the first `load_skill` call for a skill, whatever its
+result, until the run ends. From then on an agent tool runs only if it is in the union of the
+loaded skills' `tools` caps or in `skills_base_tools`. Any other call gets the tool result
+`blocked: out-of-cap: ...`, an audit entry, and the run goes on. With no load yet, every agent tool
+is allowed as before.
 
-A load that was refused still narrows the tools. Only a load that served the verified body unlocks
-that skill's files and scripts; a script or `read_skill_file` call before that is refused as
-`not-loaded`.
+A load that was refused still narrows the tools. The narrowing also holds in every later phase of a
+strategy that gives each phase its own messages, such as `plan-and-execute` (the default), `critic`
+or `debate`.
+
+Only a load that served the verified body unlocks that skill's files and scripts, and only in the
+messages that hold that body. A script or `read_skill_file` call before that is refused as
+`not-loaded`, so a later phase calls `load_skill` again before it uses them. The `active_skills`
+lists on tool calls and in the audit name only the skills whose load succeeded.
 
 The rule uses the union of the caps. One skill's text could steer the model into loading a second
 skill with a wider cap, so set each cap as if any skill could be loaded next to it.
@@ -414,10 +426,16 @@ run() refused: use run_durable() for approvals
 
 ## Durable runs
 
-`run_durable()` pins every skill's file hashes in the compiled workflow. The worker that runs a step
-checks its own copy against those hashes, wherever the agent was built: `load_skill` and a script
-call check every file of the skill, and `read_skill_file` checks the file it reads. A difference
-returns `blocked: drift`.
+`run_durable()` pins every skill's file hashes in the compiled workflow and seeds them into the
+run's starting state; the worker checks against that copy. Wherever the agent was built, the worker
+that runs a step checks its own copy of the files: `load_skill` and a script call check every file
+of the skill, and `read_skill_file` checks the file it reads. A difference returns `blocked: drift`.
+
+A run started without the SDK's starting state has no skill manifest, for example a deployed
+workflow started through the engine's API or `jamjet run` with input you wrote. There `load_skill`
+and `read_skill_file` return `blocked: no skill context`, a script tool call raises
+`ToolResolutionError` on the worker, and agent tools are not narrowed. Start an agent with skills
+with `run_durable()`.
 
 A separate worker finds skill folders under `JAMJET_SKILLS_ROOT`, or under its working folder when
 that is not set. Give each worker a copy of the folder that holds `skills.lock`, with the skills
@@ -437,14 +455,14 @@ With audit on (the default), `result.audit` holds these entries next to the usua
 |-------|------|-------------------|
 | `skill_load` | `load_skill` served a skill | skill, hash, call id |
 | `skill_file_read` | `read_skill_file` returned a file | skill, path, file sha256, size |
-| `skill_script` | a script ran | exit code, sha256 of the arguments, stdin, stdout and stderr, output files, `timed_out` |
+| `skill_script` | a script was started, or its start was attempted | exit code (null when it could not start), sha256 of the arguments, stdin, stdout and stderr, output files, `timed_out` |
 | `skill_refusal` | a skill call or tool call was refused (decision `deny`) | `reason`: `drift`, `out-of-cap`, `not-loaded`, `path`, `size`, `timeout`, `bad-arguments` or `scan` |
 
-A tool call made while skills are active carries `active_skills`, a list of `name@hash`. A refused
-call is recorded only as a refusal, never as a call that ran. A script that timed out has three
-entries: the call, its `skill_script` with `timed_out` true, and a `timeout` refusal, since it ran and
-was then stopped. When receipts are on and skills were active, the receipt's hashed arguments include
-them.
+A tool call made after a skill's load succeeded, in the same messages, carries `active_skills`, a
+list of `name@hash`. A refused call is recorded only as a refusal, never as a call that ran. A script
+that timed out has three entries: the call, its `skill_script` with `timed_out` true, and a `timeout`
+refusal, since it ran and was then stopped. When receipts are on and a load succeeded, the receipt's
+hashed arguments include the active skills.
 
 From the quick start agent:
 
@@ -492,19 +510,25 @@ chain verifies
 
 ## The guardrails scan
 
-The scan is a signal, not a gate. With the `skills` extra installed (`jamjet-guardrails` 0.5.0 or
-later), `jamjet skills lock` scans each skill's text files, and a run scans each loaded body, file
+The scan is a signal, not a gate. With the `skills` extra installed (`jamjet-guardrails` 0.5.0 up
+to but not including 0.7), `jamjet skills lock` scans each skill's text files, and a run scans each loaded body, file
 read and script output. Findings go into the lock and onto the audit entries. They never contain the
 matched text.
 
-Scanners can be bypassed. The scan does not detect plain-English instructions such as "ignore all
-previous instructions" (checked with jamjet-guardrails 0.5.0 and 0.6.0). It finds chat template and
-role markers, hidden tag and bidi characters, and encoded instructions; those are high findings. It
-reports data URIs, `javascript:` links, secrets, and Markdown image URLs whose query carries
-readable text or personal data as medium findings, which never block. It misses exfiltration it
-cannot read as text, such as an opaque token in a query string. A clean scan means
-nothing was found, not that the skill is safe. The lock, the caps and the active-skill rule are what
-keep a skill in bounds.
+Scanners can be bypassed. These facts were checked with jamjet-guardrails 0.5.0 and 0.6.0:
+
+- It does not detect plain-English instructions such as "ignore all previous instructions".
+- High findings: chat template and role markers, hidden tag and bidi characters, and encoded
+  instructions.
+- Medium findings, which never block: `javascript:` links, secrets such as API keys, data URIs that
+  carry encoded HTML or an SVG with a script, and a Markdown image URL whose query carries a
+  sentence of prose or personal data such as an email address.
+- Plain links are not checked. In an image URL it misses a short phrase such as
+  `my password hunter2` and an opaque token. It also misses a data URI with the HTML written out
+  as plain text, such as `data:text/html,<script>...`, and a JavaScript data URI.
+
+A clean scan means nothing was found, not that the skill is safe. The lock, the caps and the
+active-skill rule are what keep a skill in bounds.
 
 `policy["skills_scan"] = "block"` turns a high finding into a refusal, `blocked: scan`. A load or a
 file read returns nothing. A script has already run, so its output (the text and the names of the

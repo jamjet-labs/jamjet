@@ -28,9 +28,11 @@ preview; the API and the lock format may change. See
   `policy["skills_base_tools"]` lists agent tools that stay callable while a skill is active, and
   `policy["skills_strict"]` refuses a skill that asks for more than its cap. Unknown keys and wrong
   types raise `SkillCapError`.
-- **The active-skill rule.** While a skill is loaded, an agent tool outside the active caps and the
-  base tools returns `blocked: out-of-cap: ...` and the run goes on. A run-time skill decision never
-  raises; it returns a tool result starting `blocked: ` and records a refusal.
+- **The active-skill rule.** From the first `load_skill` call for a skill until the run ends, in
+  every phase of a multi-phase strategy too, an agent tool outside the loaded skills' caps and the
+  base tools returns `blocked: out-of-cap: ...` and the run goes on. A skill's files and scripts
+  unlock only in the messages that hold its verified body. A run-time skill decision never raises;
+  it returns a tool result starting `blocked: ` and records a refusal.
 - **`skill:<skill>/<stem>` and `skill:<skill>/*`** in `blocked_tools`, `require_approval_for` and
   `approval_required=`. A pattern that names no skill or script raises `SkillCapError`. Approval on
   a script works under `run_durable()`; `run()` refuses it with `ApprovalNotEnforceableError`, as
@@ -43,15 +45,17 @@ preview; the API and the lock format may change. See
   `HOME`, `TMPDIR`, `SKILL_DIR`, `PYTHONDONTWRITEBYTECODE` and the cap's `env`, stdin is closed
   unless given, a timeout kills the process group, and stdout and stderr are each cut at 64 KiB.
   Output files are listed on `result.skill_outputs`.
-- **`run_durable()` carries the skills.** File hashes are pinned in the compiled workflow and each
-  worker checks its own copy before each use. Workers find skills under `JAMJET_SKILLS_ROOT` or
-  their working folder; `drive=True` uses the lock file's folder (unless `JAMJET_SKILLS_ROOT`
-  is set).
+- **`run_durable()` carries the skills.** File hashes are pinned in the compiled workflow and
+  seeded into the run's starting state; the worker checks its own copy of the files against that
+  copy before each use. Workers find skills under `JAMJET_SKILLS_ROOT` or their working folder;
+  `drive=True` uses the lock file's folder (unless `JAMJET_SKILLS_ROOT` is set). A run started
+  without that state (a deployed workflow started through the API or `jamjet run`) has inert skill
+  tools: `load_skill` and `read_skill_file` return `blocked: no skill context`.
 - **Audit entries `skill_load`, `skill_file_read`, `skill_script` and `skill_refusal`** in the
   agent's audit chain, and `active_skills` on tool calls made while a skill was active.
   `AuditAction.metadata` holds the event; an entry without it hashes as before.
 - **The guardrails scan, a signal and not a gate.** `pip install "jamjet[skills]"` adds
-  `jamjet-guardrails>=0.5.0`. By default findings are recorded. `policy["skills_scan"] = "block"`
+  `jamjet-guardrails>=0.5.0,<0.7`. By default findings are recorded. `policy["skills_scan"] = "block"`
   refuses on a high finding, and raises `SkillCapError` at build when the scanner is not installed.
   The scan does not detect plain-English instructions.
 
