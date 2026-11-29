@@ -432,10 +432,11 @@ that runs a step checks its own copy of the files: `load_skill` and a script cal
 of the skill, and `read_skill_file` checks the file it reads. A difference returns `blocked: drift`.
 
 A run started without the SDK's starting state has no skill manifest, for example a deployed
-workflow started through the engine's API or `jamjet run` with input you wrote. There `load_skill`
-and `read_skill_file` return `blocked: no skill context`, a script tool call raises
-`ToolResolutionError` on the worker, and agent tools are not narrowed. Start an agent with skills
-with `run_durable()`.
+workflow started through the engine's API or `jamjet run` with input you wrote. There the skill
+tools do nothing: `load_skill` and `read_skill_file` return `blocked: no skill context`, and so does
+a script tool, except on a worker that never built the agent, where it raises
+`ToolResolutionError`. Agent tools are not narrowed. Start an agent with skills with
+`run_durable()`.
 
 A separate worker finds skill folders under `JAMJET_SKILLS_ROOT`, or under its working folder when
 that is not set. Give each worker a copy of the folder that holds `skills.lock`, with the skills
@@ -518,14 +519,16 @@ matched text.
 Scanners can be bypassed. These facts were checked with jamjet-guardrails 0.5.0 and 0.6.0:
 
 - It does not detect plain-English instructions such as "ignore all previous instructions".
-- High findings: chat template and role markers, hidden tag and bidi characters, and encoded
-  instructions.
+- High findings: chat template markers such as `<|im_start|>`, fake system tags, a role line such
+  as `system:` at the start of the text or of a paragraph, hidden tag characters, a bidi control
+  left open, and encoded instructions.
 - Medium findings, which never block: `javascript:` links, secrets such as API keys, data URIs that
-  carry encoded HTML or an SVG with a script, and a Markdown image URL whose query carries a
+  carry encoded HTML or an encoded SVG with a script, and a Markdown image URL whose query carries a
   sentence of prose or personal data such as an email address.
-- Plain links are not checked. In an image URL it misses a short phrase such as
-  `my password hunter2` and an opaque token. It also misses a data URI with the HTML written out
-  as plain text, such as `data:text/html,<script>...`, and a JavaScript data URI.
+- It misses a role line inside a paragraph and a bidi control that is closed again. The query of a
+  plain link is not checked. In an image URL it misses a short phrase such as
+  `my password hunter2` and an opaque token. It also misses a data URI with the HTML or SVG written
+  out as plain text, such as `data:text/html,<script>...`, and a JavaScript data URI.
 
 A clean scan means nothing was found, not that the skill is safe. The lock, the caps and the
 active-skill rule are what keep a skill in bounds.

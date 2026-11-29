@@ -50,7 +50,8 @@ preview; the API and the lock format may change. See
   copy before each use. Workers find skills under `JAMJET_SKILLS_ROOT` or their working folder;
   `drive=True` uses the lock file's folder (unless `JAMJET_SKILLS_ROOT` is set). A run started
   without that state (a deployed workflow started through the API or `jamjet run`) has inert skill
-  tools: `load_skill` and `read_skill_file` return `blocked: no skill context`.
+  tools: they return `blocked: no skill context`, or a script tool does not resolve on a worker that
+  never built the agent.
 - **Audit entries `skill_load`, `skill_file_read`, `skill_script` and `skill_refusal`** in the
   agent's audit chain, and `active_skills` on tool calls made while a skill was active.
   `AuditAction.metadata` holds the event; an entry without it hashes as before.
