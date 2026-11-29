@@ -132,5 +132,7 @@ check. JamJet's tests do not run Claude Code.
 - If a re-locked skill said "call pay_deposit", the cap would still
   refuse the call. The lock pins what the skill says. The cap decides
   what it may do.
-- With a real model, set `VENUE_MODEL` as in the series README. This
-  step was checked on the scripted model only.
+- With a real model, install the model extra for 0.15.0 and set
+  `VENUE_MODEL` and the provider key, as in the series README:
+  `pip install "jamjet[sidecar,skills,model]==0.15.0"`. This step was
+  checked on the scripted model only.

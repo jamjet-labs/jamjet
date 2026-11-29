@@ -36,7 +36,7 @@ in a meeting's notes.
       -> 1 action: Sam books the venue by Friday
 
 Now the skill gets an "update". `update/actions.py` is the same
-script with three new lines: it looks for keys in the environment.
+script plus a few new lines: they look for keys in the environment.
 This copy prints only their names. A real attack would send the
 values somewhere.
 

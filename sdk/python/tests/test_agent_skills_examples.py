@@ -21,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[3] / "examples" / "agent-skills"
 FIRST = ROOT / "01-first-skill"
 GOVERNED = ROOT / "02-governed-script"
 SWAPPED = ROOT / "03-swapped-skill"
+# Left out of every run: a real model, and anything that forces colour
+# codes into the worker lines the drive loop prints.
+UNSET = {"SKILLS_MODEL", "FORCE_COLOR", "CLICOLOR_FORCE", "TTY_COMPATIBLE"}
 
 
 def run(
@@ -32,7 +35,7 @@ def run(
 ) -> str:
     """Run a command of an example the way its README says; return stdout,
     or stdout plus stderr when it should fail (code is not 0)."""
-    child_env = {k: v for k, v in os.environ.items() if k != "SKILLS_MODEL"}
+    child_env = {k: v for k, v in os.environ.items() if k not in UNSET}
     child_env["JAMJET_AUDIT_SIGNING_KEY"] = TEST_SIGNING_KEY
     # Wide enough that the drive loop's worker lines never wrap.
     child_env["COLUMNS"] = "200"

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from ..test_agent_skills_examples import GOVERNED, TEST_SIGNING_KEY, expected, local
+from ..test_agent_skills_examples import GOVERNED, TEST_SIGNING_KEY, UNSET, expected, local
 from .devstack import EXEC_ID, free_port, printed_approve_args, say
 
 pytestmark = pytest.mark.skipif(
@@ -34,7 +34,7 @@ def test_governed_script_parks_for_approval_on_the_real_engine(tmp_path: Path) -
     shutil.copytree(GOVERNED, project, ignore=shutil.ignore_patterns("__pycache__", ".jamjet", "*.log"))
     port, sidecar = free_port(), free_port()
     url = f"http://127.0.0.1:{port}"
-    env = {k: v for k, v in os.environ.items() if k != "SKILLS_MODEL"}
+    env = {k: v for k, v in os.environ.items() if k not in UNSET}
     env.update(JAMJET_AUDIT_SIGNING_KEY=TEST_SIGNING_KEY, JAMJET_RUNTIME_URL=url, COLUMNS="200")
 
     log = project / "jamjet-dev.log"
