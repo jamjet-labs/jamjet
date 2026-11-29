@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
@@ -41,6 +42,7 @@ from jamjet.agents.governance import (
     Budget,
     GovernanceConfig,
     _Unset,
+    expand_tool_lists,
     normalize_governance,
     require_enforceable_approval,
 )
@@ -52,6 +54,7 @@ from jamjet.tools.decorators import ToolDefinition
 if TYPE_CHECKING:
     import httpx
 
+    from jamjet.agentskills.skillset import SkillSet
     from jamjet.deploy import DeployResult
     from jamjet.memory.engram_bridge import AgentMemory
     from jamjet.model import Model
@@ -138,6 +141,11 @@ class Agent:
         # engine then holds every node to that card's `allowed_tools`,
         # `blocked_tools`, `require_approval_for` and `allowed_delegations`.
         agent_ref: str | None = None,
+        # Agent Skills (preview): SKILL.md folders this agent may load. Each must be locked in
+        # `skills_lock` and unchanged since, or construction raises. Omitted or empty: no change.
+        skills: list[str | Path] | None = None,
+        # The lock file. A relative path resolves against the cwd at construction.
+        skills_lock: str | Path = "skills.lock",
     ) -> None:
         from jamjet.workflow.ir_compiler import agent_ref as _check_agent_ref  # noqa: PLC0415
 
@@ -211,6 +219,18 @@ class Agent:
             audit=audit,
             receipts=receipts,
         )
+
+        # Agent Skills (preview). Imported only when used, so an agent without
+        # skills runs none of this code and stays exactly as it was.
+        self.skillset: SkillSet | None = None
+        if skills:
+            from jamjet.agentskills.skillset import SkillSet as _SkillSet  # noqa: PLC0415
+
+            policy_rules = self.governance.policy if isinstance(self.governance.policy, dict) else None
+            self.skillset = _SkillSet.build(skills, Path(os.path.abspath(skills_lock)), policy_rules)
+            # `skill:<name>/<stem>` patterns become script tool names, checked fail-closed.
+            self.governance = expand_tool_lists(self.governance, self.skillset.expand_patterns)
+            self.instructions = instructions + "\n\n" + self.skillset.catalog_text()
 
         # Resolve tool definitions from decorated functions
         self._tools: list[ToolDefinition] = []

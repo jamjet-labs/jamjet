@@ -28,6 +28,7 @@ class SkillCapError(SkillError):
 
 
 # Imported after the error classes: spec.py imports them from this package.
+from jamjet.agentskills.skillset import SkillSet, find  # noqa: E402
 from jamjet.agentskills.spec import AgentSkill, parse_skill  # noqa: E402
 
 __all__ = [
@@ -35,6 +36,8 @@ __all__ = [
     "SkillCapError",
     "SkillError",
     "SkillLockError",
+    "SkillSet",
     "SkillSpecError",
+    "find",
     "parse_skill",
 ]
