@@ -9,6 +9,10 @@ its [`VIDEO-SCRIPT.md`](./database-guard/VIDEO-SCRIPT.md).
 **Also featured:** [`venue-booking-agent/`](./venue-booking-agent/) - the code-along
 series. Nine steps build one venue-booking agent with the JamJet SDK. No API key needed.
 
+**Agent Skills:** [`agent-skills/`](./agent-skills/) - three small examples of governed
+Agent Skills (jamjet 0.15.0): a first skill, a script that waits for approval, and a
+swapped skill the lock refuses. No API key needed.
+
 Numbered examples in this directory:
 
 - `01-block-unsafe-tool/` - JamJet blocks a destructive tool call before execution.

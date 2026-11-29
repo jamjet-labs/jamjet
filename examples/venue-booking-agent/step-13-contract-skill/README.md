@@ -106,6 +106,20 @@ Put the file back:
 
     all 1 skills match skills.lock
 
+## The same folder in Claude Code
+
+`skills/venue-contracts/` is a standard skill folder, and `SKILL.md`
+uses the standard "Run scripts/..." wording. To try it in Claude
+Code, copy it into a project's `.claude/skills/` folder:
+
+    mkdir -p .claude/skills
+    cp -R skills/venue-contracts .claude/skills/
+
+Ask Claude Code to check a 2400 deposit on a 2400 venue. It should
+pick the skill and run the script with its own tools. The lock and
+the cap are JamJet's; Claude Code does not use them. This is a manual
+check. JamJet's tests do not run Claude Code.
+
 ## Notes
 
 - The cap holds only while the skill is loaded. Before the model loads

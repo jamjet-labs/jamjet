@@ -351,7 +351,8 @@ Want to build the official integration for *your* framework? **[Claim a slot](ht
 | Example | What it shows |
 |---------|--------------|
 | [`01-block-unsafe-tool`](examples/01-block-unsafe-tool) | A destructive tool call blocked before execution |
-| [`venue-booking-agent`](examples/venue-booking-agent) | The video code-along: one agent in twelve steps, from a first tool to approval, a blocked tool, `kill -9`, a venue reply that gives orders, and tools that refuse a venue they do not know |
+| [`venue-booking-agent`](examples/venue-booking-agent) | The video code-along: one agent in thirteen steps, from a first tool to approval, a blocked tool, `kill -9`, a venue reply that gives orders, tools that refuse a venue they do not know, and a locked skill whose cap refuses a payment |
+| [`agent-skills`](examples/agent-skills) | Governed Agent Skills: a first skill, a script that waits for approval, a swapped skill the lock refuses |
 | [`hitl-approval`](examples/hitl-approval) | Human approval as a first-class workflow primitive |
 | [`react-agent-durable`](examples/react-agent-durable) | A ReAct agent on the durable engine: event log, replay, park-on-429 |
 | [`team-multi-agent`](examples/team-multi-agent) | Multi-agent Teams, each sub-agent its own governed run |
@@ -359,7 +360,7 @@ Want to build the official integration for *your* framework? **[Claim a slot](ht
 | [`claims-processing`](examples/claims-processing) | Insurance pipeline: 4 specialist agents + HITL + audit |
 | [`eval-harness`](examples/eval-harness) | Batch evaluation with LLM judge scoring |
 
-→ [All 34 examples](examples/)
+→ [All 35 examples](examples/)
 
 ## Engram
 

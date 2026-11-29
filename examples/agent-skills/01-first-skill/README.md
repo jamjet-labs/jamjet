@@ -131,9 +131,10 @@ project's `.claude/skills/` folder:
     mkdir -p .claude/skills
     cp -R skills/title-check .claude/skills/
 
-Start Claude Code in that project and ask it to check a title. Claude
-Code reads `SKILL.md` and runs `scripts/check_title.py` with its own
-shell, after asking you. The lock, the cap and the audit are JamJet's;
-Claude Code does not use them.
+Start Claude Code in that project and ask it to check a title. It
+should pick the skill from its description, read `SKILL.md`, and run
+`scripts/check_title.py` with its own tools, under its own permission
+settings. The lock, the cap and the audit are JamJet's; Claude Code
+does not use them.
 
 This is a manual check. JamJet's tests do not run Claude Code.
