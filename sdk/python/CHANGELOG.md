@@ -18,9 +18,11 @@ preview; the API and the lock format may change. See
   the guardrails scan and writes `skills.lock`. **`jamjet skills verify`** exits 1 when a skill
   drifted and 2 when it cannot check. **`jamjet skills show <name> [--policy file]`** prints a
   skill's files, hash, scan findings and effective cap.
-- **The lock is checked when the agent is built, and again before each load, file read and
-  script.** A skill that is not locked, or changed since, raises `SkillLockError`. Skill folders must
-  sit under the lock file's folder. Symlinks, files over 1 MB and skills over 10 MB are refused.
+- **The lock is checked when the agent is built, and again at run time.** A skill that is not
+  locked, or changed since, raises `SkillLockError` when the agent is built; at run time a changed
+  file returns `blocked: drift`. `load_skill` and scripts check every file of the skill,
+  `read_skill_file` the file it reads. Skill folders must sit under the lock file's folder.
+  Symlinks, files over 1 MiB and skills over 10 MiB are refused.
 - **Caps in `policy["skills"][name]`:** `tools`, `scripts` (default off), `env` and `timeout_s`
   (1 to 600, default 60). `allowed-tools` in a skill is a request, never a grant.
   `policy["skills_base_tools"]` lists agent tools that stay callable while a skill is active, and
@@ -37,7 +39,7 @@ preview; the API and the lock format may change. See
   `/bin/sh`, other files need the execute bit. The working folder is a fresh
   `.jamjet/skill-outputs/<run id>/<call id>/`, the environment is cut to `PATH`, `LANG`, `LC_*`,
   `HOME`, `TMPDIR`, `SKILL_DIR`, `PYTHONDONTWRITEBYTECODE` and the cap's `env`, stdin is closed
-  unless given, a timeout kills the process group, and stdout and stderr are each cut at 64 KB.
+  unless given, a timeout kills the process group, and stdout and stderr are each cut at 64 KiB.
   Output files are listed on `result.skill_outputs`.
 - **`run_durable()` carries the skills.** File hashes are pinned in the compiled workflow and each
   worker checks its own copy before each use. Workers find skills under `JAMJET_SKILLS_ROOT` or

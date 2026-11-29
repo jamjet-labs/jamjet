@@ -4,9 +4,14 @@
 
 An Agent Skill is a folder with a `SKILL.md` file: YAML frontmatter with a `name` and a
 `description`, then instructions in Markdown. It can also hold `scripts/`, `references/` and
-`assets/`. The format is the open [Agent Skills](https://agentskills.io) standard, now at the Linux
-Foundation's Agentic AI Foundation, so a skill folder written for Claude Code or another client loads
-in a JamJet agent without changes. Scripts have limits; see [Scripts](#scripts).
+`assets/`. The format is the open [Agent Skills](https://agentskills.io) standard, now a project of
+the Linux Foundation's Agentic AI Foundation ([announcement](https://www.linuxfoundation.org/press/agentic-ai-foundation-announces-four-new-projects-agent-skills-open-responses-openenv-and-opensandbox)).
+
+A folder that follows the standard loads in a JamJet agent without changes: a `description` of at
+most 1024 characters, a folder name equal to `name`, no symlinks, and no file over 1 MiB. Some clients
+accept folders that break these rules; JamJet refuses them when you lock. Of the 19 skills in
+[github.com/anthropics/skills](https://github.com/anthropics/skills) at commit `e4bb5d9`, 18 lock;
+`claude-api` has a 1068-character description. Scripts have limits too; see [Scripts](#scripts).
 
 JamJet loads skills as the standard describes, and adds four things:
 
@@ -82,7 +87,9 @@ wrote skills.lock: 1 skill locked
 ```
 
 Write the agent. The scripted model answers each model call from a YAML file, so this runs with no
-API key. Replace `model=` with your own model to run it for real.
+API key. Replace `model=` with your own model to run it for real. The examples use
+`strategy="react"`: the default, `plan-and-execute`, makes its first model call with no tools, so a
+script that calls `load_skill` in its first turn would fail there.
 
 `word-stats.yaml`:
 
@@ -152,7 +159,7 @@ Skills are shown in steps, as the standard describes:
 2. `load_skill(name)` returns the line `[skill <name>@<hash> loaded]`, then the body of `SKILL.md`
    without its frontmatter.
 3. `read_skill_file(name, path)` returns one file of a loaded skill, such as
-   `references/terms.md`. A file over 256 KB is refused as `size`.
+   `references/terms.md`. A file over 256 KiB is refused as `size`.
 4. Each script the cap exposes is its own tool, `skill__<skill>__<script stem>`. It takes `args`, a
    list of strings, and an optional `stdin` string.
 
@@ -173,10 +180,12 @@ of every file, one bundle hash over all of them, when it was locked, and a summa
   hand, a `.git/` folder, or line endings that git's `autocrlf` rewrote. Keep skill folders clean.
   Scripts that JamJet runs get `PYTHONDONTWRITEBYTECODE=1`, so its own runs do not drift.
 - **The agent refuses to build.** `Agent(skills=...)` raises `SkillLockError` for a skill that is
-  not in the lock or does not match it, naming both hashes and the command that re-locks it.
+  not in the lock or does not match it. The message names the skill's actual hash, the locked hash
+  when there is one, and the command that re-locks it. At run time a changed file never raises: the
+  call returns `blocked: drift`.
 - **Skills live under the lock file's folder.** A skill folder outside it raises `SkillSpecError`,
   and `jamjet skills lock` refuses a lock file inside a skill folder.
-- **Symlinks are refused**, and so are files over 1 MB and skills over 10 MB.
+- **Symlinks are refused**, and so are files over 1 MiB and skills over 10 MiB.
 - **There is no unlocked mode.** Run `jamjet skills lock` again after every change you mean to make.
 
 See drift happen:
@@ -335,7 +344,7 @@ Scripts run as your user with your file and network access; JamJet controls whet
 How a script runs:
 
 - A file directly in `scripts/` is a script when its name ends in `.py` or `.sh` or it has the
-  execute bit. `.py` runs with the agent's own Python, `.sh` with `/bin/sh`, anything else directly.
+  execute bit. Files in subfolders of `scripts/` and dotfiles are never scripts. `.py` runs with the agent's own Python, `.sh` with `/bin/sh`, anything else directly.
   There is no shell: the arguments go to the script as a list.
 - The working folder is a fresh, empty folder for that call,
   `.jamjet/skill-outputs/<run id>/<call id>/`. Files the script writes there are its outputs. A
@@ -347,15 +356,16 @@ How a script runs:
 - stdin is closed unless the call gives `stdin`.
 - On a timeout the script's whole process group is killed. A child that starts its own session
   leaves the group and is out of reach.
-- stdout and stderr are each cut at 64 KB. At most 100 output files are listed; a file over 10 MiB,
+- stdout and stderr are each cut at 64 KiB. At most 100 output files are listed; a file over 10 MiB,
   or past 50 MiB in one call, is listed without a hash.
 - macOS and Linux only.
 
 JamJet does not install a skill's dependencies. A `.py` script can import what is installed in the
 agent's Python environment and nothing more.
 
-A script's tool name must be 1 to 64 letters, digits, `_` or `-`, as model providers require. A
-script such as `render.v2.py` raises `SkillSpecError` when its cap exposes scripts; rename it.
+The whole tool name, `skill__<skill>__<stem>`, must be 1 to 64 letters, digits, `_` or `-`, as
+model providers require. A script such as `render.v2.py`, or a long skill and script name together,
+raises `SkillSpecError` when its cap exposes scripts; rename it.
 
 The execute bit is not part of the lock hash, so making a locked file in `scripts/` executable can
 add a script tool without drift. Keep only scripts in `scripts/`.
@@ -403,13 +413,15 @@ run() refused: use run_durable() for approvals
 ## Durable runs
 
 `run_durable()` pins every skill's file hashes in the compiled workflow. The worker that runs a step
-checks the files on its own disk against those hashes before each load, file read and script, and
-refuses on any difference, wherever the agent was built.
+checks its own copy against those hashes, wherever the agent was built: `load_skill` and a script
+call check every file of the skill, and `read_skill_file` checks the file it reads. A difference
+returns `blocked: drift`.
 
 A separate worker finds skill folders under `JAMJET_SKILLS_ROOT`, or under its working folder when
 that is not set. Give each worker a copy of the folder that holds `skills.lock`, with the skills
 under it, and point `JAMJET_SKILLS_ROOT` at it or start the worker there.
-`run_durable(drive=True)` in the process that built the agent uses the lock file's folder.
+`run_durable(drive=True)` in the process that built the agent uses the lock file's folder (unless
+`JAMJET_SKILLS_ROOT` is set).
 
 Whoever starts a run is trusted: the run's starting state can name skills and paths, and the worker
 still refuses a path outside the skills root.
@@ -486,7 +498,9 @@ matched text.
 Scanners can be bypassed. The scan does not detect plain-English instructions such as "ignore all
 previous instructions" (checked with jamjet-guardrails 0.5.0 and 0.6.0). It finds chat template and
 role markers, hidden tag and bidi characters, and encoded instructions; those are high findings. It
-reports URL exfiltration shapes and secrets as medium findings, which never block. A clean scan means
+reports data URIs, `javascript:` links and secrets as medium findings, which never block. Other
+exfiltration shapes, such as a Markdown image whose URL carries data in its query string, are not
+flagged. A clean scan means
 nothing was found, not that the skill is safe. The lock, the caps and the active-skill rule are what
 keep a skill in bounds.
 
