@@ -42,8 +42,8 @@ SCRIPT_TOOL_PREFIX = "skill__"
 NO_CONTEXT = "blocked: no skill context"
 """What every skill tool returns when it is called outside `use_context`."""
 
-REASONS = ("drift", "out-of-cap", "not-loaded", "path", "size", "timeout")
-"""Every `skill_refusal` reason."""
+REASONS = ("drift", "out-of-cap", "not-loaded", "path", "size", "timeout", "bad-arguments")
+"""Every `skill_refusal` reason. `bad-arguments` comes from the dispatch paths (`jamjet.agentskills.dispatch`)."""
 
 # Texts of `load_skill`'s refusals. They do not decide anything: a refusal lacks the load header.
 _LOAD_REFUSAL_DETAIL = {

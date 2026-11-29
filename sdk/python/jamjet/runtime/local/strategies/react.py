@@ -21,6 +21,9 @@ async def run(
     tools: list[dict[str, Any]],
     tool_calls_log: list[dict[str, Any]],
     initial_messages: list[dict[str, Any]] | None = None,
+    skills: dict[str, Any] | None = None,
+    run_id: str | None = None,
+    skill_runner: Any | None = None,
 ) -> str:
     tool_map = resolve_tool_map(spec.tools)
     max_iter = spec.limits.get("max_iterations", 10)
@@ -40,6 +43,16 @@ async def run(
         if not getattr(msg, "tool_calls", None):
             return msg.content or ""
         messages.append(msg)
-        messages.extend(await execute_tool_calls(msg, tool_map, tool_calls_log))
+        messages.extend(
+            await execute_tool_calls(
+                msg,
+                tool_map,
+                tool_calls_log,
+                messages=messages,
+                skills=skills,
+                run_id=run_id,
+                skill_runner=skill_runner,
+            )
+        )
 
     return _last_assistant_content(messages)

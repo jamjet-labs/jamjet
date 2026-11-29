@@ -630,6 +630,9 @@ class Agent:
 
         spec = self.compile()
         rt = LocalRuntime()
+        # Agent Skills: the manifest frozen at construction goes to the dispatch path, which guards
+        # every tool call with it. Without skills the call is exactly as before.
+        skill_kwargs: dict[str, Any] = {} if self.skillset is None else {"skills": self.skillset.manifest()}
         # T3-7: thread governance into the in-process seam so budget / allowlist
         # / PII enforce on agent.run() (in-process) at parity with run_durable()
         # (the durable IR).  Without this the seam was built allow-all / no-budget
@@ -640,6 +643,7 @@ class Agent:
             prompt,
             governance=self.governance,
             initial_messages=initial_messages,
+            **skill_kwargs,
         )
         receipt = self._maybe_mint_receipt(prompt, result.output)
         agent_result = AgentResult(
@@ -649,6 +653,10 @@ class Agent:
             duration_us=result.duration_ms * 1000,
             receipt=receipt,
         )
+        if self.skillset is not None:
+            from jamjet.agentskills.dispatch import skill_outputs  # noqa: PLC0415
+
+            agent_result.skill_outputs = skill_outputs(agent_result.tool_calls)
         agent_result.audit = self._maybe_emit_audit(prompt, agent_result, execution_id=result.execution_id)
 
         # T4-2: persist the session turn (in-process path: no full_messages).
@@ -1227,6 +1235,7 @@ class AgentResult:
         receipt: dict[str, Any] | None = None,
         audit: list[Any] | None = None,
         execution_id: str | None = None,
+        skill_outputs: list[dict[str, Any]] | None = None,
     ) -> None:
         self.output = output
         self.tool_calls = tool_calls
@@ -1240,6 +1249,10 @@ class AgentResult:
         # The engine's execution id for a durable run (``run_durable``), so the
         # run can be found with ``jamjet executions``; ``None`` for ``run()``.
         self.execution_id = execution_id
+        # Agent Skills (preview): the files the run's skill scripts wrote, in call order, each
+        # ``{"name", "size", "sha256", "out_dir", "skill", "tool", "call_id"}`` with ``out_dir``
+        # relative to the skills root. Always ``[]`` for an agent without skills.
+        self.skill_outputs: list[dict[str, Any]] = list(skill_outputs) if skill_outputs else []
 
     def __str__(self) -> str:
         return self.output

@@ -55,7 +55,15 @@ class LocalRuntime:
         on_event: Callable[[RuntimeEvent], None] | None = None,
         governance: GovernanceConfig | None = None,
         initial_messages: list[dict[str, Any]] | None = None,
+        skills: dict[str, Any] | None = None,
+        skill_runner: Any | None = None,
     ) -> RuntimeResult:
+        """Run *spec* on *input*.
+
+        *skills* is the agent's frozen Agent Skills manifest (``SkillSet.manifest()``) and
+        *skill_runner* the script runner (default ``SubprocessRunner``); both apply to an
+        ``AgentSpec`` only. Without *skills* nothing about the run changes.
+        """
         eid = execution_id or str(uuid.uuid4())
         t0 = time.perf_counter()
 
@@ -75,6 +83,8 @@ class LocalRuntime:
                 on_event,
                 governance,
                 initial_messages=initial_messages,
+                skills=skills,
+                skill_runner=skill_runner,
             )
         elif isinstance(spec, WorkflowSpec):
             output, steps, tool_calls, llm_calls = await self._run_workflow(
@@ -116,6 +126,8 @@ class LocalRuntime:
         governance: GovernanceConfig | None = None,
         *,
         initial_messages: list[dict[str, Any]] | None = None,
+        skills: dict[str, Any] | None = None,
+        skill_runner: Any | None = None,
     ) -> tuple[Any, list[StepRecord], list[ToolCallRecord], list[LLMCallRecord]]:
         # T3-7: thread the agent's GovernanceConfig into the seam-backed adapter
         # so budget / allowlist / PII enforce on the in-process path (agent.run),
@@ -145,6 +157,11 @@ class LocalRuntime:
         spec = self._apply_blocked_tools(spec, governance)
         openai_tools = [self._tool_to_openai_schema(t) for t in spec.tools]
         prompt = input if isinstance(input, str) else json.dumps(input)
+        # Agent Skills: the runner gets the skill keywords only when the agent has skills, so a
+        # runner (or a test fake) that does not take them is called exactly as before.
+        skill_kwargs: dict[str, Any] = (
+            {} if skills is None else {"skills": skills, "run_id": eid, "skill_runner": skill_runner}
+        )
         output = await runner(
             adapter=adapter,
             spec=spec,
@@ -152,6 +169,7 @@ class LocalRuntime:
             tools=openai_tools,
             tool_calls_log=tool_calls_log,
             initial_messages=initial_messages,
+            **skill_kwargs,
         )
         tool_calls = [
             ToolCallRecord(
@@ -159,6 +177,7 @@ class LocalRuntime:
                 input=t["input"],
                 output=t["output"],
                 duration_us=t["duration_us"],
+                **{k: t[k] for k in ("skill_events", "active_skills") if k in t},
             )
             for t in tool_calls_log
         ]

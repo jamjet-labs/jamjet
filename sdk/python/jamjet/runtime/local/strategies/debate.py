@@ -17,6 +17,9 @@ async def run(
     tools: list[dict[str, Any]],
     tool_calls_log: list[dict[str, Any]],
     initial_messages: list[dict[str, Any]] | None = None,
+    skills: dict[str, Any] | None = None,
+    run_id: str | None = None,
+    skill_runner: Any | None = None,
 ) -> str:
     tool_map = resolve_tool_map(spec.tools)
     max_iter = spec.limits.get("max_iterations", 10)
@@ -37,7 +40,17 @@ async def run(
             proposal = msg.content or ""
             break
         prop_msgs.append(msg)
-        prop_msgs.extend(await execute_tool_calls(msg, tool_map, tool_calls_log))
+        prop_msgs.extend(
+            await execute_tool_calls(
+                msg,
+                tool_map,
+                tool_calls_log,
+                messages=prop_msgs,
+                skills=skills,
+                run_id=run_id,
+                skill_runner=skill_runner,
+            )
+        )
 
     counter = proposal
     for _ in range(min(2, max_iter)):
@@ -67,7 +80,17 @@ async def run(
                 counter = msg.content or ""
                 break
             revise_msgs.append(msg)
-            revise_msgs.extend(await execute_tool_calls(msg, tool_map, tool_calls_log))
+            revise_msgs.extend(
+                await execute_tool_calls(
+                    msg,
+                    tool_map,
+                    tool_calls_log,
+                    messages=revise_msgs,
+                    skills=skills,
+                    run_id=run_id,
+                    skill_runner=skill_runner,
+                )
+            )
 
     judge_msgs: list[Any] = [
         {

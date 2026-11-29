@@ -1,0 +1,8 @@
+# Loads invoice-pdf and runs its script in the same turn.
+turns:
+  - tool_calls:
+      - name: load_skill
+        arguments: {name: invoice-pdf}
+      - name: skill__invoice-pdf__render
+        arguments: {args: [INV-7]}
+  - content: "Rendered invoice INV-7."

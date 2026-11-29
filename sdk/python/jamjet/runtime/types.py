@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 from jamjet.spec import AgentSpec, WorkflowSpec
 
@@ -27,6 +27,18 @@ class ToolCallRecord(BaseModel):
     input: dict[str, Any]
     output: str
     duration_us: float
+    # Agent Skills (preview): set only on runs of an agent with skills. Left out of a dump when not
+    # set, so a record of an agent without skills dumps exactly as it did before.
+    skill_events: list[dict[str, Any]] | None = None
+    active_skills: list[str] | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_skill_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        for key in ("skill_events", "active_skills"):
+            if isinstance(data, dict) and data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class LLMCallRecord(BaseModel):
