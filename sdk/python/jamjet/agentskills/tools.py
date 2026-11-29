@@ -19,13 +19,13 @@ disk are checked against the manifest's hashes:
 `read_skill_file` and the scripts need their skill active (`guard.require_active`), checked here as
 well as in `guard_call`, so a dispatch path that skips the guard still fails closed.
 
-`load_skill` scans the body it serves, and a script call scans its stdout and stderr, with the
-guardrails scan (`jamjet.agentskills.scan`: a recorded signal, never a gate). The mode is the
-manifest's `scan`. In "warn" the findings are recorded on the event and the call goes on. In "block" a
-high finding returns "blocked: scan" and a `skill_refusal` with reason "scan": a refused load serves no
-body and has no load header, so it grants nothing (but still counts as attempted); a script's output
-is withheld (the script already ran, so its `skill_script` event is kept). `read_skill_file` is not
-scanned at run time: its bytes are the locked ones, scanned when the skill was locked.
+`load_skill` scans the body it serves, `read_skill_file` the text it returns, and a script call its
+stdout and stderr, with the guardrails scan (`jamjet.agentskills.scan`: a recorded signal, never a
+gate). The mode is the manifest's `scan`. In "warn" the findings are recorded on the event and the call
+goes on. In "block" a high finding returns "blocked: scan" and a `skill_refusal` with reason "scan":
+a refused load serves no body and has no load header, so it grants nothing (but still counts as
+attempted); a refused file read returns none of the file; a script's output is withheld (the script
+already ran, so its `skill_script` event is kept).
 
 Nothing here raises into the caller. A refusal is text starting "blocked: <reason>" plus a
 `skill_refusal` event; bad arguments and unexpected failures are text starting "error: ".
@@ -33,7 +33,7 @@ Nothing here raises into the caller. A refusal is text starting "blocked: <reaso
 Events (appended to `ctx.events`, plain JSON):
 
     {"type": "skill_load", "skill", "hash", "call_id", ["scan"]}
-    {"type": "skill_file_read", "skill", "hash", "call_id", "path", "file_sha256", "size"}
+    {"type": "skill_file_read", "skill", "hash", "call_id", "path", "file_sha256", "size", ["scan"]}
     {"type": "skill_script", "skill", "hash", "call_id", "tool", "script", "argv_sha256", "stdin_sha256",
      "exit_code", "duration_ms", "truncated", "timed_out", "stdout_sha256", "stderr_sha256",
      "outputs": [{"name", "size", "sha256"}], "outputs_truncated", "out_dir", ["scan"]}
@@ -246,10 +246,18 @@ def _read_skill_file(ctx: SkillContext, name: Any, path: Any) -> str:
     if len(data) > MAX_READ_BYTES:
         text = f"blocked: size: {path} is {len(data)} bytes, over the {MAX_READ_BYTES}-byte limit for reading a file"
         return refuse(ctx, "size", text, skill=name, tool=READ_SKILL_FILE)
+    text = data.decode("utf-8", errors="replace")
+    findings, blocked = _scan(ctx, [(path, text)])
+    if blocked:
+        why = 'the guardrails scan flagged it as high severity (policy skills_scan is "block")'
+        refusal = f"blocked: scan: {path} of skill {name} was withheld: {why}"
+        return refuse(ctx, "scan", refusal, skill=name, tool=READ_SKILL_FILE, scan=findings)
     event = _event(ctx, "skill_file_read", name)
     event.update(path=path, file_sha256=files[path], size=len(data))
+    if findings:
+        event["scan"] = findings
     ctx.events.append(event)
-    return data.decode("utf-8", errors="replace")
+    return text
 
 
 # ---------------------------------------------------------------------------------------------

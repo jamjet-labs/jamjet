@@ -24,8 +24,8 @@ Findings are plain JSON, `{"rule", "severity", "where", "detector", "count"}`:
   detector failed (the chain turns a detector that raises into a deny, and so does this);
 - `severity` is the verdict's decision, since the package grades the verdict and not each finding:
   `deny` is `"high"` and `redact` is `"medium"`. Only `"high"` can block;
-- `where` says what was scanned: a file path at lock time, `SKILL.md` for a `load_skill` result,
-  `stdout` or `stderr` for script output;
+- `where` says what was scanned: a file path at lock time and for a `read_skill_file` result, `SKILL.md`
+  for a `load_skill` result, `stdout` or `stderr` for script output;
 - `count` is how many times the detector reported that rule in that text.
 
 A finding never carries the matched text or its position: findings go into a committed lock file and
@@ -37,7 +37,9 @@ Missing extra, or a chain that cannot be built or run: nothing is scanned and `s
 Mode. `policy["skills_scan"]` is `"warn"` (the default: record findings, carry on) or `"block"` (a
 high finding refuses the load or the output with `blocked: scan`). `SkillSet.build` reads it once
 into the frozen manifest (`manifest["scan"]`); a run reads the mode from the manifest only. In
-`"block"` mode an absent scanner blocks nothing; `SkillSet.build` warns when that is the case.
+`"block"` mode `SkillSet.build` raises `SkillCapError` when the package is not installed, so a blocking
+policy cannot be built without a scanner. A durable worker that lacks the package still blocks nothing
+(nothing can be checked there); each of its events then carries a `not-run` finding.
 """
 
 from __future__ import annotations

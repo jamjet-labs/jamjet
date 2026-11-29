@@ -14,7 +14,8 @@ first failure, so a bad skill never reaches a run:
    (`policy["skills_strict"] = True` turns a gap into `SkillCapError`).
 
 `policy["skills_scan"]` ("warn" by default, or "block") is read before any folder is checked; any
-other value raises `SkillCapError`. It becomes `manifest["scan"]`.
+other value raises `SkillCapError`, and so does "block" when `jamjet-guardrails` is not installed
+(a blocking policy that could scan nothing would be a silent no-op). It becomes `manifest["scan"]`.
 
 Script tools: a file directly in the skill's `scripts/` folder (not in a subfolder, not a dotfile)
 is a script when its name ends in `.py` or `.sh` or it has an exec bit. Its tool name is
@@ -51,7 +52,6 @@ import dataclasses
 import os
 import re
 import stat
-import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -127,11 +127,9 @@ class SkillSet:
         base = base_tools(policy)
         scan = scan_mode(policy)
         if scan == "block" and not available():
-            warnings.warn(
-                'policy skills_scan is "block" but jamjet-guardrails is not installed, so nothing will be scanned '
-                "and nothing blocked; install the extra with: pip install 'jamjet[skills]'",
-                UserWarning,
-                stacklevel=3,
+            raise SkillCapError(
+                'policy skills_scan is "block" but jamjet-guardrails is not installed, so nothing could be scanned '
+                'or blocked; install the extra with: pip install "jamjet[skills]" (or use "warn")'
             )
         lock = SkillLock.load(lock_path)
 
