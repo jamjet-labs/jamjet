@@ -498,9 +498,9 @@ matched text.
 Scanners can be bypassed. The scan does not detect plain-English instructions such as "ignore all
 previous instructions" (checked with jamjet-guardrails 0.5.0 and 0.6.0). It finds chat template and
 role markers, hidden tag and bidi characters, and encoded instructions; those are high findings. It
-reports data URIs, `javascript:` links and secrets as medium findings, which never block. Other
-exfiltration shapes, such as a Markdown image whose URL carries data in its query string, are not
-flagged. A clean scan means
+reports data URIs, `javascript:` links, secrets, and Markdown image URLs whose query carries
+readable text or personal data as medium findings, which never block. It misses exfiltration it
+cannot read as text, such as an opaque token in a query string. A clean scan means
 nothing was found, not that the skill is safe. The lock, the caps and the active-skill rule are what
 keep a skill in bounds.
 

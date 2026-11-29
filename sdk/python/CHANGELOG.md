@@ -43,7 +43,8 @@ preview; the API and the lock format may change. See
   Output files are listed on `result.skill_outputs`.
 - **`run_durable()` carries the skills.** File hashes are pinned in the compiled workflow and each
   worker checks its own copy before each use. Workers find skills under `JAMJET_SKILLS_ROOT` or
-  their working folder; `drive=True` uses the lock file's folder.
+  their working folder; `drive=True` uses the lock file's folder (unless `JAMJET_SKILLS_ROOT`
+  is set).
 - **Audit entries `skill_load`, `skill_file_read`, `skill_script` and `skill_refusal`** in the
   agent's audit chain, and `active_skills` on tool calls made while a skill was active.
   `AuditAction.metadata` holds the event; an entry without it hashes as before.
