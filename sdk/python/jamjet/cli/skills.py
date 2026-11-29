@@ -35,7 +35,7 @@ from typing import Any
 import typer
 import yaml
 
-from jamjet.agentskills import AgentSkill, SkillCapError, SkillError, SkillLockError, SkillSpecError, parse_skill
+from jamjet.agentskills import AgentSkill, SkillCapError, SkillError, SkillLockError, SkillSpecError
 from jamjet.agentskills.bundle import Bundle, bundle_of
 from jamjet.agentskills.caps import SkillCap, base_tools, cap_for, requested_gap
 from jamjet.agentskills.lock import DEFAULT_LOCK_NAME, LockDiff, SkillLock
@@ -47,6 +47,7 @@ from jamjet.agentskills.skillset import (
     _check_tool_names,
     _check_under_lock,
     _scripts_of,
+    parse_bundled,
 )
 from jamjet.cli.audit_trail import _clean
 
@@ -99,7 +100,7 @@ def lock_command(
             _check_under_lock(path, lock_dir, skill_lock.path.name)
             _check_lock_outside(skill_lock.path, path)
             bundle = bundle_of(path)  # before SKILL.md is read
-            skill = parse_skill(path)
+            skill = parse_bundled(path, bundle)
             if skill.name in seen:
                 raise SkillSpecError(
                     f"two skill folders are named {skill.name!r}: {seen[skill.name]} and {skill.folder}; "
@@ -373,7 +374,7 @@ def _read_entry(skill_lock: SkillLock, lock_dir: Path, name: str) -> tuple[Agent
     folder = skill_lock.folder_of(name)
     _check_under_lock(folder, lock_dir, skill_lock.path.name)
     bundle = bundle_of(folder)  # before SKILL.md is read
-    skill = parse_skill(folder)
+    skill = parse_bundled(folder, bundle)
     if skill.name != name:
         raise SkillSpecError(f"lock entry {name!r} points at {folder}, which holds skill {skill.name!r}")
     return skill, bundle

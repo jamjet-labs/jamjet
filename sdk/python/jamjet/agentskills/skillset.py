@@ -7,7 +7,8 @@ first failure, so a bad skill never reaches a run:
 0. the folder, after resolving symlinks, is inside the folder that holds the lock file (a run finds
    skills under its skills root, so a skill outside it could not be checked there);
 1. `bundle_of` (size caps, symlink refusal), before SKILL.md is read;
-2. `parse_skill` (the Agent Skills spec);
+2. the Agent Skills spec, parsed from the SKILL.md bytes that hash to the digest `bundle_of` recorded
+   (`parse_bundled`), so the catalog description is the text step 4 checks against the lock;
 3. no two folders share a skill name (checked across all folders before any lock check);
 4. `SkillLock.check` (locked, and unchanged since);
 5. the operator cap `cap_for(policy, name)`, its `env` names, and the requested tools gap
@@ -60,11 +61,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jamjet.agentskills import SkillCapError, SkillSpecError
-from jamjet.agentskills.bundle import Bundle, bundle_of
+from jamjet.agentskills.bundle import Bundle, bundle_of, verify_file
 from jamjet.agentskills.caps import SkillCap, base_tools, cap_for, expand_skill_patterns, requested_gap
 from jamjet.agentskills.lock import SkillLock
 from jamjet.agentskills.scan import NOT_RUN, ScanMode, available, has_high, scan_mode, scan_text
-from jamjet.agentskills.spec import AgentSkill, parse_skill
+from jamjet.agentskills.spec import SKILL_FILE, AgentSkill, parse_skill, parse_skill_bytes
 
 if TYPE_CHECKING:
     from jamjet.tools.decorators import ToolDefinition
@@ -142,7 +143,7 @@ class SkillSet:
             path = Path(os.path.abspath(folder))
             _check_under_lock(path, lock_dir, Path(lock_path).name)
             bundle = bundle_of(path)
-            skill = _parse(path)
+            skill = parse_bundled(path, bundle)
             if skill.name in seen:
                 raise SkillSpecError(
                     f"two skill folders are named {skill.name!r}: {seen[skill.name]} and {skill.folder}; "
@@ -259,9 +260,18 @@ class SkillSet:
             raise SkillCapError(f"policy {where}: {pattern!r} names no script of skill {name!r} (scripts: {known})")
 
 
-def _parse(folder: Path) -> AgentSkill:
+def parse_bundled(folder: Path, bundle: Bundle) -> AgentSkill:
+    """Parse `folder`'s SKILL.md from bytes that hash to `bundle.files["SKILL.md"]`.
+
+    SKILL.md is read once more and checked against the digest `bundle_of` recorded, so a file changed
+    since it was hashed raises `SkillLockError` and the text parsed is the text the bundle hash covers.
+    With no SKILL.md in the bundle, `parse_skill` reports it missing.
+    """
+    digest = bundle.files.get(SKILL_FILE)
     try:
-        return parse_skill(folder)
+        if digest is None:
+            return parse_skill(folder)
+        return parse_skill_bytes(folder, verify_file(Path(os.path.abspath(folder)), SKILL_FILE, digest))
     except OSError as exc:
         raise SkillSpecError(f"{folder}: cannot read skill: {exc}") from exc
 

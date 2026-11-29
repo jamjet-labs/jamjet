@@ -50,17 +50,30 @@ class AgentSkill:
 
 def parse_skill(folder: Path) -> AgentSkill:
     """Parse `folder/SKILL.md`. Raises SkillSpecError if the folder breaks the spec."""
+    return _parse(folder, None)
+
+
+def parse_skill_bytes(folder: Path, data: bytes) -> AgentSkill:
+    """Parse `data` as the SKILL.md of `folder`, without reading SKILL.md again.
+
+    `SkillSet.build` passes the bytes it checked against the lock, so what goes into the system
+    prompt is the locked text. The folder is still read for the `scripts` list.
+    """
+    return _parse(folder, data)
+
+
+def _parse(folder: Path, data: bytes | None) -> AgentSkill:
     # abspath, not resolve: a skill folder that is itself a symlink keeps the name it was given.
     folder = Path(os.path.abspath(folder))
     if not folder.is_dir():
         raise SkillSpecError(f"{folder}: skill folder not found")
     skill_md = folder / SKILL_FILE
-    if not skill_md.is_file():
+    if data is None and not skill_md.is_file():
         raise SkillSpecError(f"{skill_md}: {SKILL_FILE} not found")
 
     try:
         # utf-8-sig drops a leading BOM.
-        text = skill_md.read_bytes().decode("utf-8-sig")
+        text = (skill_md.read_bytes() if data is None else data).decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise SkillSpecError(f"{skill_md}: not valid UTF-8 ({exc.reason} at byte {exc.start})") from exc
     except OSError as exc:
