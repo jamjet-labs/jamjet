@@ -1,21 +1,26 @@
 """
 The active-skill guard: which tool calls a run may make while skills are loaded.
 
-A skill is active while its body is in the model's context: its `load_skill` call and that call's
-result are both in the messages, and the result is not one of `load_skill`'s own refusals. Activation
-is read only from `load_skill` results matched to the assistant's call by id, never from what some
-other tool returned, so script output or file text cannot switch a skill on. A `load_skill` result
-counts unless it is exactly a refusal text (`load_refusal_text`), so a body that happens to start with
-"blocked: " still counts, and so does an error some dispatch path put in its place: when unsure the
-skill is active, which narrows what the agent may call.
+Two sets are read from the messages the model has seen, only from `load_skill` results matched by
+`tool_call_id` to an assistant `load_skill` call naming a skill of this agent (never from what some
+other tool returned, so script output or file text cannot switch a skill on):
+
+- `attempted_skills`: every skill with such a result, whatever it says. It NARROWS the agent's tools,
+  so it fails closed: a refused, failed or rewritten load still narrows.
+- `granted_skills` (also `active_skills`): only results that start with the header line
+  `[skill <name>@<manifest hash> loaded]`, which `load_skill` writes only when it served the verified
+  body. It UNLOCKS the skill's files and scripts, so it fails closed the other way: an error text, a
+  dispatch-layer "unknown tool", a refusal, or a header for another hash grants nothing.
+
+The rule behind both is the spec's "a skill is active while its body is in the model's context".
 
 `guard_call` applies the rules, in this order:
 
 1. `load_skill` is always allowed (it checks the skill name and the bytes itself);
-2. `read_skill_file` and a script tool need their own skill active (`not-loaded`);
+2. `read_skill_file` and a script tool need their own skill granted (`not-loaded`);
 3. a `skill__` name that is not a script in the manifest is refused (`out-of-cap`);
-4. any other tool, while one or more skills are active, must be in the union of the active skills'
-   cap `tools` or in the base tools (`out-of-cap`). With no skill active every agent tool is allowed.
+4. any other tool, while one or more skills are attempted, must be in the union of those skills' cap
+   `tools` or in the base tools (`out-of-cap`). With no load attempted every agent tool is allowed.
 
 A refusal is returned as text starting "blocked: " and recorded as a `skill_refusal` event. Nothing
 here raises: a guard that fails for an unexpected reason refuses.
@@ -39,9 +44,7 @@ NO_CONTEXT = "blocked: no skill context"
 REASONS = ("drift", "out-of-cap", "not-loaded", "path", "size", "timeout")
 """Every `skill_refusal` reason."""
 
-# The refusals `load_skill` can return for a skill of this agent. Their texts hold only the reason and
-# the skill name (checked at build: lowercase letters, digits, hyphens), so a SKILL.md body cannot carry
-# steering text and still equal one of them.
+# Texts of `load_skill`'s refusals. They do not decide anything: a refusal lacks the load header.
 _LOAD_REFUSAL_DETAIL = {
     "drift": "changed since the agent was built; re-lock it and build the agent again",
 }
@@ -54,10 +57,18 @@ def load_refusal_text(reason: str, skill: str) -> str:
     return f"blocked: {reason}: skill {skill} {_LOAD_REFUSAL_DETAIL[reason]}"
 
 
-def _is_load_refusal(content: Any, skill: str) -> bool:
-    if content == NO_CONTEXT:
-        return True
-    return any(content == load_refusal_text(reason, skill) for reason in _LOAD_REFUSAL_DETAIL)
+def load_header(skill: str, bundle_hash: str) -> str:
+    """The first line of a successful `load_skill` result; the body follows after a newline."""
+    return f"[skill {skill}@{bundle_hash} loaded]"
+
+
+def _grants(content: Any, manifest: Mapping[str, Any], skill: str) -> bool:
+    bundle_hash = skill_hash(manifest, skill)
+    return (
+        bundle_hash is not None
+        and isinstance(content, str)
+        and content.startswith(load_header(skill, bundle_hash) + "\n")
+    )
 
 
 # ---------------------------------------------------------------------------------------------
@@ -117,27 +128,26 @@ def _str_items(value: Any) -> list[str]:
 # ---------------------------------------------------------------------------------------------
 
 
-def active_skills(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> list[str]:
-    """The skills whose `load_skill` result is in `messages`, in manifest order.
+def _load_results(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    """`(skill, content)` of every `load_skill` result in `messages` matched to its assistant call.
 
     Messages are OpenAI-shaped, as dicts or as provider objects (the in-process path keeps the
-    assistant message the provider returned). A tool result counts only when it answers an assistant
-    `load_skill` call (matched by `tool_call_id`) naming a skill of this agent, and is not a refusal.
-    A malformed message is skipped.
+    assistant message the provider returned; one with no `role` that carries `tool_calls` counts as the
+    model's turn). A tool result counts only when it answers an assistant `load_skill` call (matched by
+    `tool_call_id`) naming a skill of this agent. A malformed message is skipped.
     """
     known = skill_entries(manifest)
     pending: dict[str, str] = {}  # tool call id -> skill name, for load_skill calls not yet answered
-    active: set[str] = set()
-    for message in messages or ():
+    results: list[tuple[str, Any]] = []
+    for message in messages if isinstance(messages, (list, tuple)) else ():
         role = _field(message, "role")
         calls = _field(message, "tool_calls")
         if role == "tool":
             call_id = _field(message, "tool_call_id")
             skill = pending.pop(call_id, None) if isinstance(call_id, str) else None
-            if skill is not None and not _is_load_refusal(_field(message, "content"), skill):
-                active.add(skill)
+            if skill is not None:
+                results.append((skill, _field(message, "content")))
         elif role in ("assistant", None) and isinstance(calls, (list, tuple)):
-            # A provider object without a role that carries tool calls is still the model's turn.
             for call in calls:
                 call_id, name, arguments = _call_parts(call)
                 if not isinstance(call_id, str):
@@ -147,12 +157,29 @@ def active_skills(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -
                     pending[call_id] = skill
                 else:  # a reused id now names another call
                     pending.pop(call_id, None)
-    return [name for name in known if name in active]
+    return results
+
+
+def attempted_skills(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> list[str]:
+    """Skills with any matched `load_skill` result, in manifest order. Used to narrow agent tools."""
+    seen = {skill for skill, _content in _load_results(messages, manifest)}
+    return [name for name in skill_entries(manifest) if name in seen]
+
+
+def granted_skills(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> list[str]:
+    """Skills whose verified body was served (the load header is present), in manifest order."""
+    granted = {skill for skill, content in _load_results(messages, manifest) if _grants(content, manifest, skill)}
+    return [name for name in skill_entries(manifest) if name in granted]
+
+
+def active_skills(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> list[str]:
+    """The active skills: `granted_skills`. They unlock files and scripts and are what events report."""
+    return granted_skills(messages, manifest)
 
 
 def active_tags(messages: Iterable[Any] | None, manifest: Mapping[str, Any]) -> list[str]:
-    """The active skills as `name@hash`, for audit metadata."""
-    return [f"{name}@{skill_hash(manifest, name)}" for name in active_skills(messages, manifest)]
+    """The granted skills as `name@hash`, for audit metadata."""
+    return [f"{name}@{skill_hash(manifest, name)}" for name in granted_skills(messages, manifest)]
 
 
 def _field(obj: Any, key: str) -> Any:
@@ -220,9 +247,9 @@ def refuse(
 
 
 def require_active(ctx: SkillContext, skill: Any, tool: str, active: list[str] | None = None) -> str | None:
-    """None when `skill` is active in `ctx`, else a `not-loaded` refusal (also for a skill this agent lacks)."""
+    """None when `skill` is granted in `ctx`, else a `not-loaded` refusal (also for a skill this agent lacks)."""
     if active is None:
-        active = active_skills(ctx.messages, ctx.manifest)
+        active = granted_skills(ctx.messages, ctx.manifest)
     if isinstance(skill, str) and skill in active:
         return None
     if skill_entry(ctx.manifest, skill) is None:
@@ -254,16 +281,17 @@ def _guard(name: str, args: Any, ctx: SkillContext) -> str | None:
     manifest = ctx.manifest
     if name == LOAD_SKILL:
         return None
-    active = active_skills(ctx.messages, manifest)
+    granted = granted_skills(ctx.messages, manifest)
     if name == READ_SKILL_FILE:
         skill = args.get("name") if isinstance(args, Mapping) else None
-        return require_active(ctx, skill, name, active)
+        return require_active(ctx, skill, name, granted)
     owner = script_owner(manifest, name)
     if owner is not None:
-        return require_active(ctx, owner[0], name, active)
+        return require_active(ctx, owner[0], name, granted)
     if not isinstance(name, str) or name.startswith(SCRIPT_TOOL_PREFIX):
         text = f"blocked: out-of-cap: {clip(name)} is not a script this agent may run"
         return refuse(ctx, "out-of-cap", text, skill=None, tool=name)
+    active = attempted_skills(ctx.messages, manifest)  # narrowing fails closed: any load attempt counts
     if not active or name in allowed_tools(manifest, active):
         return None
     which = f"skill {active[0]} is" if len(active) == 1 else f"skills {', '.join(active)} are"
@@ -274,5 +302,5 @@ def _guard(name: str, args: Any, ctx: SkillContext) -> str | None:
         text,
         skill=active[0],
         tool=name,
-        active_skills=[f"{skill}@{skill_hash(manifest, skill)}" for skill in active],
+        active_skills=[f"{skill}@{skill_hash(manifest, skill)}" for skill in granted],
     )

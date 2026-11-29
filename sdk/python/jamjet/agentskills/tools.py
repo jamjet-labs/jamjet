@@ -57,6 +57,7 @@ from jamjet.agentskills.guard import (
     READ_SKILL_FILE,
     SCRIPT_TOOL_PREFIX,
     clip,
+    load_header,
     load_refusal_text,
     refuse,
     require_active,
@@ -116,11 +117,43 @@ async def read_skill_file(name: str, path: str) -> str:
 
 
 async def skill_script(args: list[str], stdin: str | None = None) -> str:
-    """The one function behind every `skill__<skill>__<stem>` tool; the called name comes from the context."""
+    """The one function behind every `skill__<skill>__<stem>` tool; the called name comes from the context.
+
+    Like a `@tool` wrapper it honours an active replay bundle first: a recorded output for
+    `(tool name, {"args": ..., ["stdin": ...]})` is returned and the script does not run. `stdin` is in
+    the key only when given (not None), the way a call that leaves it out was recorded.
+    """
     ctx = current.get()
     if ctx is None:
         return NO_CONTEXT
+    tool_input: dict[str, Any] = {"args": args}
+    if stdin is not None:
+        tool_input["stdin"] = stdin
+    found, recorded = _replayed(ctx.tool_name, tool_input)
+    if found:
+        return recorded
     return await run_script(ctx.tool_name, args, stdin)
+
+
+def _replayed(tool_name: str, tool_input: dict[str, Any]) -> tuple[bool, Any]:
+    """The replay intercept of `jamjet.tools.decorators.tool`, for the script tools that share one function.
+
+    Same rules: no replay module or no active bundle is "not replaying"; a bundle without this recording
+    (KeyError) or an input it cannot key (TypeError) falls through to a real run. A bad replay
+    configuration (ValueError from the import) reaches the caller, as it does for every `@tool`.
+    """
+    try:
+        from jamjet.cloud.replay import get_active  # noqa: PLC0415
+
+        replay = get_active()
+    except ImportError:
+        replay = None
+    if replay is None:
+        return False, None
+    try:
+        return True, replay.lookup_tool_output(tool_name, tool_input)
+    except (KeyError, TypeError):
+        return False, None
 
 
 async def run_script(tool_name: str, args: list[str], stdin: str | None = None) -> str:
@@ -158,7 +191,7 @@ def _load_skill(ctx: SkillContext, name: Any) -> str:
     if body is None:
         return refuse(ctx, "drift", load_refusal_text("drift", name), skill=name, tool=LOAD_SKILL, detail=problem)
     ctx.events.append(_event(ctx, "skill_load", name))
-    return body
+    return load_header(name, entry["hash"]) + "\n" + body
 
 
 def _read_skill_file(ctx: SkillContext, name: Any, path: Any) -> str:
