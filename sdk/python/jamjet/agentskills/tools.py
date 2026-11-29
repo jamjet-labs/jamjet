@@ -22,7 +22,9 @@ well as in `guard_call`, so a dispatch path that skips the guard still fails clo
 `load_skill` scans the body it serves, `read_skill_file` the text it returns, and a script call its
 stdout and stderr, with the guardrails scan (`jamjet.agentskills.scan`: a recorded signal, never a
 gate). The mode is the manifest's `scan`. In "warn" the findings are recorded on the event and the call
-goes on. In "block" a high finding returns "blocked: scan" and a `skill_refusal` with reason "scan":
+goes on. In "block" a high finding, or a scan that cannot run (the package is not installed where the call
+runs: fail closed), returns "blocked: scan" and a `skill_refusal` with reason "scan" (a `detail` says why
+when the scanner could not run):
 a refused load serves no body and has no load header, so it grants nothing (but still counts as
 attempted); a refused file read returns none of the file; a script's output is withheld (the script
 already ran, so its `skill_script` event is kept).
@@ -42,7 +44,8 @@ Events (appended to `ctx.events`, plain JSON):
 
 `scan` is a list of findings (`{"rule", "severity", "where", "detector", "count"}`, see
 `jamjet.agentskills.scan`). It is there only when the scan found something, or, in "block" mode, when
-it could not run (one `not-run` finding, so an auditor can see a blocking policy that checked nothing).
+it could not run (a `not-run` finding, on the refusal and on a `skill_script` event). "Warn" mode
+without the scanner records nothing and carries on.
 
 `argv_sha256` is the sha256 of `json.dumps([script, *args], separators=(",", ":"))` (ASCII escapes);
 `stdin_sha256`, `stdout_sha256` and `stderr_sha256` hash the UTF-8 text (`stdin_sha256` is None
@@ -59,6 +62,7 @@ import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -211,10 +215,11 @@ def _load_skill(ctx: SkillContext, name: Any) -> str:
             problem = f"{SKILL_FILE}: {exc}"
     if body is None:
         return refuse(ctx, "drift", load_refusal_text("drift", name), skill=name, tool=LOAD_SKILL, detail=problem)
-    findings, blocked = _scan(ctx, [(SKILL_FILE, body)])
-    if blocked:
+    findings, block = _scan(ctx, [(SKILL_FILE, body)])
+    if block is not None:
         # No header and no body: this result grants nothing. It still narrows (the load was attempted).
-        return refuse(ctx, "scan", load_refusal_text("scan", name), skill=name, tool=LOAD_SKILL, scan=findings)
+        text = f"blocked: scan: skill {name} was not loaded: {_SCAN_CLAUSE[block.kind]}"
+        return refuse(ctx, "scan", text, skill=name, tool=LOAD_SKILL, detail=block.detail, scan=findings)
     event = _event(ctx, "skill_load", name)
     if findings:
         event["scan"] = findings
@@ -247,11 +252,10 @@ def _read_skill_file(ctx: SkillContext, name: Any, path: Any) -> str:
         text = f"blocked: size: {path} is {len(data)} bytes, over the {MAX_READ_BYTES}-byte limit for reading a file"
         return refuse(ctx, "size", text, skill=name, tool=READ_SKILL_FILE)
     text = data.decode("utf-8", errors="replace")
-    findings, blocked = _scan(ctx, [(path, text)])
-    if blocked:
-        why = 'the guardrails scan flagged it as high severity (policy skills_scan is "block")'
-        refusal = f"blocked: scan: {path} of skill {name} was withheld: {why}"
-        return refuse(ctx, "scan", refusal, skill=name, tool=READ_SKILL_FILE, scan=findings)
+    findings, block = _scan(ctx, [(path, text)])
+    if block is not None:
+        refusal = f"blocked: scan: {path} of skill {name} was withheld: {_SCAN_CLAUSE[block.kind]}"
+        return refuse(ctx, "scan", refusal, skill=name, tool=READ_SKILL_FILE, detail=block.detail, scan=findings)
     event = _event(ctx, "skill_file_read", name)
     event.update(path=path, file_sha256=files[path], size=len(data))
     if findings:
@@ -336,18 +340,16 @@ async def _run_script(ctx: SkillContext, tool_name: Any, args: Any, stdin: Any) 
         outputs_truncated=result.outputs_truncated,
         out_dir=out_rel,
     )
-    findings, blocked = _scan(ctx, [("stdout", result.stdout), ("stderr", result.stderr)])
+    findings, block = _scan(ctx, [("stdout", result.stdout), ("stderr", result.stderr)])
     if findings:
         event["scan"] = findings
     ctx.events.append(event)
-    if blocked:
+    if block is not None:
         # The script ran, so its event stays; only what it printed is withheld from the model.
         if result.timed_out:
             refuse(ctx, "timeout", f"blocked: timeout: {script}", skill=skill, tool=tool_name)
-        text = f"blocked: scan: the output of {script} was withheld: the guardrails scan flagged it as high severity"
-        return refuse(
-            ctx, "scan", text + ' (policy skills_scan is "block")', skill=skill, tool=tool_name, scan=findings
-        )
+        text = f"blocked: scan: the output of {script} was withheld: {_SCAN_CLAUSE[block.kind]}"
+        return refuse(ctx, "scan", text, skill=skill, tool=tool_name, detail=block.detail, scan=findings)
     text = _result_text(script, result, out_rel)
     if result.timed_out:
         head = f"blocked: timeout: {script} ran past its {request.timeout_s} s limit and was stopped"
@@ -355,21 +357,43 @@ async def _run_script(ctx: SkillContext, tool_name: Any, args: Any, stdin: Any) 
     return text
 
 
-def _scan(ctx: SkillContext, texts: list[tuple[str, str]]) -> tuple[list[dict[str, Any]], bool]:
-    """`(findings to record, whether to block)` for `(where, text)` pairs, under the manifest's scan mode.
+_SCAN_CLAUSE = {
+    "flagged": 'the guardrails scan flagged it as high severity (policy skills_scan is "block")',
+    "not-run": 'the guardrails scan could not run here, and policy skills_scan "block" lets nothing through unscanned',
+}
+"""The model-facing reason of a "blocked: scan" refusal, by `_Block.kind`."""
 
-    Empty text is not scanned. `not-run` is recorded only in "block" mode, where an operator expected the
-    scan to decide something; in "warn" mode the lock summary already says whether the scan ran. A high
-    finding blocks only in "block" mode. Never raises (`scan_text` does not).
+
+@dataclass(frozen=True)
+class _Block:
+    """Why the scan refuses a call: `kind` is "flagged" (a high finding) or "not-run" (nothing could be scanned)."""
+
+    kind: str
+    detail: str | None
+
+
+def _scan(ctx: SkillContext, texts: list[tuple[str, str]]) -> tuple[list[dict[str, Any]], _Block | None]:
+    """`(findings to record, a _Block when the call must be refused)` for `(where, text)` pairs.
+
+    The mode is the manifest's. Empty text is not scanned. In "warn" mode nothing is refused, and a
+    `not-run` finding is dropped (the lock summary already says whether the scan ran). In "block" mode
+    a high finding refuses, and so does a scan that could not run (the package is not installed where
+    the call runs): fail closed, and the `not-run` finding stays on the event with its detail. Never
+    raises (`scan_text` does not).
     """
     mode = skill_scan.manifest_scan_mode(ctx.manifest)
     findings: list[dict[str, Any]] = []
     for where, text in texts:
         if text:
             findings.extend(skill_scan.scan_text(text, where=where))
+    not_run = [f for f in findings if f.get("rule") == skill_scan.NOT_RUN]
     if mode != "block":
-        findings = [f for f in findings if f.get("rule") != skill_scan.NOT_RUN]
-    return findings, mode == "block" and skill_scan.has_high(findings)
+        return [f for f in findings if f not in not_run], None
+    if not_run:
+        return findings, _Block("not-run", str(not_run[0].get("detail") or "the scan could not run"))
+    if skill_scan.has_high(findings):
+        return findings, _Block("flagged", None)
+    return findings, None
 
 
 def _result_text(script: str, result: ScriptResult, out_rel: str) -> str:

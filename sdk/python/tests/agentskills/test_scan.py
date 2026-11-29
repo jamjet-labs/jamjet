@@ -657,18 +657,52 @@ def worker_manifest(project: Path) -> dict[str, Any]:
     return manifest
 
 
-async def test_block_mode_without_the_extra_loads_and_says_not_run(tmp_path: Path, no_guardrails: None) -> None:
-    project = project_with(tmp_path, FLAGGED_BODY)
+async def test_block_mode_load_without_the_scanner_is_refused(tmp_path: Path, no_guardrails: None) -> None:
+    """R34: a "block" manifest on a worker that cannot import the package fails closed, even for clean text."""
+    project = project_with(tmp_path, CLEAN_BODY)
     manifest = worker_manifest(project)
     ctx = make_ctx(manifest)
 
     with use_context(ctx):
         text = await load_skill("invoice-pdf")
 
-    assert text == header(manifest) + FLAGGED_BODY  # nothing blocked: nothing was checked
-    [event] = ctx.events
-    assert event["type"] == "skill_load"
-    assert [f["rule"] for f in event["scan"]] == ["not-run"]
+    assert text.startswith("blocked: scan: skill invoice-pdf was not loaded: the guardrails scan could not run here")
+    assert not text.startswith("[skill ")
+    assert CLEAN_BODY not in text
+    [event] = ctx.events  # no skill_load: the body was not served
+    assert event["type"] == "skill_refusal"
+    assert event["reason"] == "scan"
+    assert event["tool"] == "load_skill"
+    assert event["hash"] == manifest["skills"]["invoice-pdf"]["hash"]
+    assert "not installed" in event["detail"]
+    assert [(f["where"], f["rule"], f["severity"]) for f in event["scan"]] == [("SKILL.md", "not-run", "info")]
+    # It grants nothing (no header), but the load was attempted, so the agent's tools stay narrowed.
+    messages = load_turn(manifest, text)
+    assert attempted_skills(messages, manifest) == ["invoice-pdf"]
+    assert granted_skills(messages, manifest) == []
+
+
+async def test_block_mode_load_with_a_scanner_that_fails_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = project_with(tmp_path, CLEAN_BODY)
+    manifest = worker_manifest(project)
+
+    def broken_build(names: list[str]) -> Any:
+        raise RuntimeError("detector table missing")
+
+    fake = types.ModuleType("jamjet_guardrails")
+    fake.Context = lambda **kw: kw  # type: ignore[attr-defined]
+    fake.build_chain = broken_build  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "jamjet_guardrails", fake)
+    monkeypatch.setattr(scan_module, "_CHAIN", None)
+    ctx = make_ctx(manifest)
+
+    with use_context(ctx):
+        text = await load_skill("invoice-pdf")
+
+    assert text.startswith("blocked: scan: skill invoice-pdf was not loaded")
+    assert ctx.events[0]["detail"] == "the scan could not run: RuntimeError"
 
 
 async def test_warn_mode_without_the_extra_keeps_events_as_they_were(tmp_path: Path, no_guardrails: None) -> None:
@@ -808,15 +842,34 @@ async def test_clean_script_event_has_no_scan_key(tmp_path: Path) -> None:
     assert "scan" not in ctx.events[0]
 
 
-async def test_block_mode_script_without_the_extra_runs_and_says_not_run(tmp_path: Path, no_guardrails: None) -> None:
+async def test_block_mode_script_output_without_the_scanner_is_withheld(tmp_path: Path, no_guardrails: None) -> None:
     project = project_with(tmp_path, CLEAN_BODY)
     manifest = worker_manifest(project)
+    runner = Runner(stdout="done\n")
 
-    text, ctx = await run_render(manifest, Runner(stdout=CHATML))
+    text, ctx = await run_render(manifest, runner)
+
+    assert text.startswith(
+        "blocked: scan: the output of scripts/render.py was withheld: the guardrails scan could not run"
+    )
+    assert "done" not in text
+    assert runner.calls == 1  # it ran; only its output is withheld
+    script, refusal = ctx.events
+    assert script["type"] == "skill_script"
+    assert [(f["where"], f["rule"]) for f in script["scan"]] == [("stdout", "not-run")]
+    assert refusal["type"] == "skill_refusal"
+    assert refusal["reason"] == "scan"
+    assert "not installed" in refusal["detail"]
+
+
+async def test_warn_mode_script_output_without_the_scanner_is_returned(tmp_path: Path, no_guardrails: None) -> None:
+    project = project_with(tmp_path, CLEAN_BODY)
+    manifest = manifest_for(project)
+
+    text, ctx = await run_render(manifest, Runner(stdout="done\n"))
 
     assert text.startswith("script: scripts/render.py\n")
-    [event] = ctx.events
-    assert [(f["where"], f["rule"]) for f in event["scan"]] == [("stdout", "not-run")]
+    assert "scan" not in ctx.events[0]
 
 
 async def test_empty_output_is_not_scanned(tmp_path: Path, no_guardrails: None) -> None:
@@ -918,16 +971,20 @@ async def test_read_file_scan_does_not_widen_what_may_be_read(tmp_path: Path) ->
     assert [e["reason"] for e in ctx.events] == ["not-loaded"]
 
 
-async def test_read_file_block_mode_without_the_extra_reads_and_says_not_run(
-    tmp_path: Path, no_guardrails: None
-) -> None:
-    manifest = worker_manifest(project_with_notes(tmp_path))
+async def test_read_file_block_mode_without_the_scanner_is_refused(tmp_path: Path, no_guardrails: None) -> None:
+    manifest = worker_manifest(project_with_notes(tmp_path, "Net 30.\n"))
 
     text, ctx = await read_notes(manifest)
 
-    assert text == NOTES  # nothing was checked, so nothing is withheld
-    [event] = ctx.events
-    assert event["type"] == "skill_file_read"
+    assert text.startswith(
+        "blocked: scan: references/notes.md of skill invoice-pdf was withheld: the guardrails scan could not run"
+    )
+    assert "Net 30" not in text
+    [event] = ctx.events  # no skill_file_read
+    assert event["type"] == "skill_refusal"
+    assert event["reason"] == "scan"
+    assert event["tool"] == "read_skill_file"
+    assert "not installed" in event["detail"]
     assert [(f["where"], f["rule"]) for f in event["scan"]] == [("references/notes.md", "not-run")]
 
 

@@ -45,14 +45,11 @@ NO_CONTEXT = "blocked: no skill context"
 REASONS = ("drift", "out-of-cap", "not-loaded", "path", "size", "timeout", "bad-arguments", "scan")
 """Every `skill_refusal` reason. `bad-arguments` comes from the dispatch paths (`jamjet.agentskills.dispatch`).
 `scan` is the guardrails scan in `"block"` mode (`jamjet.agentskills.scan`): a high finding in a skill's
-body or in a script's output."""
+body, a file read or a script's output, or a scan that could not run."""
 
 # Texts of `load_skill`'s refusals. They do not decide anything: a refusal lacks the load header.
 _LOAD_REFUSAL_DETAIL = {
     "drift": "changed since the agent was built; re-lock it and build the agent again",
-    "scan": (
-        'was not loaded: the guardrails scan flagged its instructions as high severity (policy skills_scan is "block")'
-    ),
 }
 
 _CLIP = 200

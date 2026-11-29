@@ -38,8 +38,9 @@ Mode. `policy["skills_scan"]` is `"warn"` (the default: record findings, carry o
 high finding refuses the load or the output with `blocked: scan`). `SkillSet.build` reads it once
 into the frozen manifest (`manifest["scan"]`); a run reads the mode from the manifest only. In
 `"block"` mode `SkillSet.build` raises `SkillCapError` when the package is not installed, so a blocking
-policy cannot be built without a scanner. A durable worker that lacks the package still blocks nothing
-(nothing can be checked there); each of its events then carries a `not-run` finding.
+policy cannot be built without a scanner. A call that runs somewhere without the package (a durable
+worker) fails closed under a "block" manifest: the load, file read or script output is refused as
+`blocked: scan`, and the refusal event carries the `not-run` finding. "warn" there records nothing and goes on.
 """
 
 from __future__ import annotations
