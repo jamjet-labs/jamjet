@@ -92,6 +92,7 @@ Keep a copy of `SKILL.md`, then add a line to it:
     FAIL venue-contracts: skill 'venue-contracts' changed since it was locked in /path/to/step-13-contract-skill/skills.lock: expected sha256:6c3c8984bc89fcfb5440b6b6869cf4c64381e0404648b82061072edc0aef4cfc, actual sha256:7adc0245fbb36ac826f448e1d3cc350d266b09e554102326fde7735598499992 (modified: SKILL.md); run: jamjet skills lock /path/to/step-13-contract-skill/skills/venue-contracts
     1 of 1 skills do not match skills.lock
 
+Your own folder's path shows where this shows `/path/to`.
 `jamjet skills verify` exits 1, so a CI job stops here. The agent
 will not build either:
 

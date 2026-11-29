@@ -95,7 +95,8 @@ Your ids will differ. The run waits before the script's step, and
 the script runs only after the approval. `drive=True` works each
 step in this process. JamJet's worker code prints a line per step;
 `agent.py` turns those lines off (`jamjet.worker_step.console.quiet =
-True`), so the output stays short at any terminal width.
+True`), so the output stays short at any terminal width. That also
+hides the errors the worker prints: to see them, delete that line.
 
 The audit ends the output. `skill_load` records the skill and its
 hash. `skill_script` records the script's exit code and hashes of its
