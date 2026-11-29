@@ -248,7 +248,7 @@ no extra tools and no scripts.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
-| `tools` | list of tool names | `[]` | Agent tools the model may call while this skill is active |
+| `tools` | list of tool names | `[]` | Agent tools the model may call from its first `load_skill` call for this skill until the run ends |
 | `scripts` | bool | `False` | Expose the skill's scripts as tools |
 | `env` | list of names | `[]` | Environment variables passed through to its scripts |
 | `timeout_s` | int, 1 to 600 | `60` | Script timeout in seconds |
@@ -259,7 +259,7 @@ any `LC_*`.
 
 Other policy keys:
 
-- `skills_base_tools`: agent tools that stay callable while any skill is active.
+- `skills_base_tools`: agent tools that stay callable after the first `load_skill` call, until the run ends.
 - `skills_strict`: when `True`, a skill whose `allowed-tools` asks for more than its cap and the base
   tools grant raises `SkillCapError`. When `False` (the default) the agent builds, and
   `jamjet skills show` prints the gap.
@@ -433,10 +433,12 @@ of the skill, and `read_skill_file` checks the file it reads. A difference retur
 
 A run started without the SDK's starting state has no skill manifest, for example a deployed
 workflow started through the engine's API or `jamjet run` with input you wrote. There the skill
-tools do nothing: `load_skill` and `read_skill_file` return `blocked: no skill context`, and so does
-a script tool, except on a worker that never built the agent, where it raises
-`ToolResolutionError`. Agent tools are not narrowed. Start an agent with skills with
-`run_durable()`.
+tools do nothing. When the run input carries the SDK's `tools` map, `load_skill` and
+`read_skill_file` return `blocked: no skill context`, and so does a script tool, except on a worker
+that never built the agent, where it raises `ToolResolutionError`. Agent tools are not narrowed.
+Without the `tools` map, a worker resolves a tool only if it has already imported the code that
+defines it, so on a fresh worker every tool, agent tools too, raises `ToolResolutionError`. Start an
+agent with skills with `run_durable()`.
 
 A separate worker finds skill folders under `JAMJET_SKILLS_ROOT`, or under its working folder when
 that is not set. Give each worker a copy of the folder that holds `skills.lock`, with the skills

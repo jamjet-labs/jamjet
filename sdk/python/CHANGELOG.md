@@ -25,9 +25,9 @@ preview; the API and the lock format may change. See
   Symlinks, files over 1 MiB and skills over 10 MiB are refused.
 - **Caps in `policy["skills"][name]`:** `tools`, `scripts` (default off), `env` and `timeout_s`
   (1 to 600, default 60). `allowed-tools` in a skill is a request, never a grant.
-  `policy["skills_base_tools"]` lists agent tools that stay callable while a skill is active, and
-  `policy["skills_strict"]` refuses a skill that asks for more than its cap. Unknown keys and wrong
-  types raise `SkillCapError`.
+  `policy["skills_base_tools"]` lists agent tools that stay callable after the first `load_skill`
+  call, and `policy["skills_strict"]` refuses a skill that asks for more than its cap. Unknown keys
+  and wrong types raise `SkillCapError`.
 - **The active-skill rule.** From the first `load_skill` call for a skill until the run ends, in
   every phase of a multi-phase strategy too, an agent tool outside the loaded skills' caps and the
   base tools returns `blocked: out-of-cap: ...` and the run goes on. A skill's files and scripts
@@ -50,10 +50,14 @@ preview; the API and the lock format may change. See
   copy before each use. Workers find skills under `JAMJET_SKILLS_ROOT` or their working folder;
   `drive=True` uses the lock file's folder (unless `JAMJET_SKILLS_ROOT` is set). A run started
   without that state (a deployed workflow started through the API or `jamjet run`) has inert skill
-  tools: they return `blocked: no skill context`, or a script tool does not resolve on a worker that
-  never built the agent.
+  tools. When the run input carries the SDK's `tools` map they return `blocked: no skill context`,
+  or a script tool does not resolve on a worker that never built the agent. Without the `tools`
+  map, a worker resolves a tool only if it has already imported the code that defines it, so on a
+  fresh worker every tool, agent tools too, fails to resolve.
 - **Audit entries `skill_load`, `skill_file_read`, `skill_script` and `skill_refusal`** in the
-  agent's audit chain, and `active_skills` on tool calls made while a skill was active.
+  agent's audit chain, and `active_skills` on tool calls made after a skill's load succeeded, in the
+  same messages. It lists only the skills whose load succeeded, as `name@hash`, never one whose
+  load was refused.
   `AuditAction.metadata` holds the event; an entry without it hashes as before.
 - **The guardrails scan, a signal and not a gate.** `pip install "jamjet[skills]"` adds
   `jamjet-guardrails>=0.5.0,<0.7`. By default findings are recorded. `policy["skills_scan"] = "block"`

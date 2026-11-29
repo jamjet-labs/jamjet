@@ -158,6 +158,7 @@ checked on the scripted model only.
 
 - Any change to any file in a skill folder is a change, a
   `.DS_Store` or `__pycache__` too. Keep skill folders clean.
-- The cap holds only while the skill is loaded. With no skill loaded,
-  every agent tool is open as before. For money, add an approval rule
-  as well; [02](../02-governed-script/) shows one.
+- The cap starts at the model's first `load_skill` call for the skill,
+  even one that is refused, and lasts for the rest of the run. Before
+  any load, every agent tool is open as before. For money, add an
+  approval rule as well; [02](../02-governed-script/) shows one.
