@@ -172,30 +172,27 @@ async def test_args_are_not_run_by_a_shell(tmp_path: Path, out_dir: Path) -> Non
     assert not (out_dir / "pwned").exists()
 
 
-async def test_other_needs_exec_bit(tmp_path: Path, out_dir: Path) -> None:
-    skill = make_skill(tmp_path, {"scripts/tool": "#!/bin/sh\necho ran\n"})
-    refused = await run(request(skill, "scripts/tool", out_dir))
-    assert refused.exit_code is None
-    assert "executable" in refused.stderr
-    assert refused.stdout == ""
-    assert refused.outputs == []
-    assert refused.timed_out is False
-
-    (skill / "scripts/tool").chmod(0o755)
-    ok = await run(request(skill, "scripts/tool", out_dir))
-    assert ok.exit_code == 0, ok.stderr
-    assert ok.stdout == "ran\n"
-
-
-async def test_executable_that_cannot_start_returns_a_result(tmp_path: Path, out_dir: Path) -> None:
-    skill = make_skill(
-        tmp_path,
-        {"scripts/tool": "#!/nonexistent/interp\necho never\n"},
-        executable=("scripts/tool",),
-    )
-    result = await run(request(skill, "scripts/tool", out_dir))
+async def test_script_that_cannot_start_returns_a_result(
+    tmp_path: Path, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skill = make_skill(tmp_path, {"scripts/hi.sh": "echo never\n"})
+    monkeypatch.setattr(runner_mod, "_SH", str(tmp_path / "no-such-shell"))
+    result = await run(request(skill, "scripts/hi.sh", out_dir))
     assert result.exit_code is None
     assert "could not start" in result.stderr
+
+
+async def test_refused_up_front_without_process_groups(
+    tmp_path: Path, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows has no os.killpg: the timeout could not kill the script, so it never starts.
+    skill = make_skill(tmp_path, {"scripts/go.py": "open('ran.txt', 'w').write('ran')\n"})
+    monkeypatch.delattr(os, "killpg")
+    result = await run(request(skill, "scripts/go.py", out_dir))
+    assert result.exit_code is None
+    assert result.stderr == "refused: scripts run on macOS and Linux only"
+    assert result.outputs == []
+    assert not (out_dir / "ran.txt").exists()
 
 
 async def test_exit_code_and_stderr_are_reported(tmp_path: Path, out_dir: Path) -> None:

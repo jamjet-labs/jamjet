@@ -17,7 +17,8 @@ The lock, the operator's caps and approvals decide WHETHER a script runs. This m
 The script still runs as your user on your machine, with the same file and network access you have.
 Nothing here limits what it can reach once running.
 
-macOS and Linux only: it relies on POSIX process groups.
+macOS and Linux only: it relies on POSIX process groups, and refuses every script where `os.killpg`
+is missing.
 """
 
 from __future__ import annotations
@@ -199,6 +200,9 @@ class _Plan:
 
 def _plan(req: ScriptRequest) -> _Plan | str:
     """The command to run, or a one-line reason for refusing. Never raises."""
+    if not hasattr(os, "killpg"):
+        # Without process groups (Windows) the timeout could not stop the script: refuse before it starts.
+        return "scripts run on macOS and Linux only"
     timeout = req.timeout_s
     if isinstance(timeout, bool) or not isinstance(timeout, int) or not MIN_TIMEOUT_S <= timeout <= MAX_TIMEOUT_S:
         return f"timeout_s must be a whole number of seconds from {MIN_TIMEOUT_S} to {MAX_TIMEOUT_S}, got {timeout!r}"
