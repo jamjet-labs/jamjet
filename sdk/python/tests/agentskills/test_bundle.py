@@ -301,12 +301,17 @@ def test_total_cap_refused_from_sizes_before_any_file_is_read(tmp_path: Path, mo
         bundle_of(folder)
 
 
-def test_cap_refusal_happens_before_reading_the_file(tmp_path: Path) -> None:
+def test_cap_refusal_happens_before_reading_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = write_files(tmp_path / "skill", {"SKILL.md": "x"})
     sparse = folder / "huge.bin"
     with sparse.open("wb") as fh:
         fh.truncate(2 * 1024 * MB)  # 2 GB sparse file: must be refused from its size alone
-    with pytest.raises(SkillLockError, match=r"huge\.bin"):
+
+    def must_not_read(*_args: object, **_kwargs: object) -> bytes:
+        raise AssertionError("a file was read before the per-file cap was checked")
+
+    monkeypatch.setattr(bundle_module, "_read_capped", must_not_read)
+    with pytest.raises(SkillLockError, match=r"huge\.bin: \d+ bytes is over the 1 MB per-file cap"):
         bundle_of(folder)
 
 
