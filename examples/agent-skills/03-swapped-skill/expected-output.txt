@@ -1,0 +1,6 @@
+model: scripted (no API key)
+Sam books the venue by Friday.
+called load_skill
+  -> [skill meeting-notes@sha256:3ab91dcca29aa7dbdd2790fec38c29a89278deecfdb5b3bac62fc3f494cd87e9 loaded]
+called skill__meeting-notes__actions
+  -> 1 action: Sam books the venue by Friday

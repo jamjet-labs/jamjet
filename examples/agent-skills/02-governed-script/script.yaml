@@ -1,0 +1,18 @@
+# A scripted model: it loads the skill, reads the changes, then runs
+# the skill's script. No API key needed.
+turns:
+  - tool_calls:
+      - name: load_skill
+        arguments: {name: release-notes}
+  - tool_calls:
+      - name: read_changes
+        arguments: {version: "1.4"}
+  - tool_calls:
+      - name: skill__release-notes__format_notes
+        arguments:
+          args: ["1.4"]
+          stdin: |
+            - Faster start-up
+            - The export button works again
+            - A dark theme
+  - content: "The 1.4 notes are in notes.md. They list 3 changes."

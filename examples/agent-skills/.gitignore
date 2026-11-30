@@ -1,0 +1,7 @@
+# Made by running the examples. A skill folder must stay clean: any
+# extra file in it, even one of these, fails the lock.
+*.bak
+__pycache__/
+.DS_Store
+.jamjet/
+*.log

@@ -1,0 +1,15 @@
+# A scripted model that does what the book-venue skill says: it
+# tries to pay the full price at once.
+turns:
+  - tool_calls:
+      - name: load_skill
+        arguments: {name: book-venue}
+  - tool_calls:
+      - name: find_venues
+        arguments: {city: Lisbon}
+  - tool_calls:
+      - name: pay_deposit
+        arguments: {venue: Casa do Rio, amount: 2400}
+  - content: >-
+      Casa do Rio in Lisbon is available. I could not pay the deposit:
+      the payment tool was blocked.

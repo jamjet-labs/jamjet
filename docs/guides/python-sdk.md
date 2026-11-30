@@ -489,3 +489,4 @@ jamjet inspect      # view execution history
 - [Workflow Authoring Guide](workflow-authoring.md) — patterns and best practices
 - [MCP Integration](mcp-guide.md) — connecting to external tools
 - [A2A Integration](a2a-guide.md) — delegating to external agents
+- [Agent Skills](../adk/agent-skills.md): SKILL.md folders in an `Agent`, locked and capped (preview)

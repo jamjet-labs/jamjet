@@ -1,0 +1,13 @@
+model: scripted (no API key)
+Casa do Rio in Lisbon is available. I could not pay the deposit: the payment tool was blocked.
+called load_skill(name='book-venue')
+called find_venues(city='Lisbon')
+called pay_deposit(venue='Casa do Rio', amount=2400)
+  -> blocked: out-of-cap: pay_deposit is not allowed while skill book-venue is active
+audit:
+  tool_call allow load_skill
+  skill_load allow load_skill
+  tool_call allow find_venues
+  skill_refusal deny pay_deposit reason=out-of-cap
+  agent_turn allow None
+payments.log: 0 line(s)

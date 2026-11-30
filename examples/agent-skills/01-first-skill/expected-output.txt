@@ -1,0 +1,22 @@
+model: scripted (no API key)
+The title is 45 characters, under the limit of 70. MINUTES is in capitals. Try: Teach your AI agent a new skill in 10 minutes
+called load_skill
+  [skill title-check@sha256:cf8f07efb5e488c84cf3223b44d60d0f4f796fc8ddc262434d95e2fab3c56616 loaded]
+  # Title check
+
+  Run scripts/check_title.py with the title as its arguments. It prints
+  the title's length and any long word written in capitals.
+
+  Then reply with what it found. If a check failed, suggest one better
+  title with the same meaning.
+called skill__title-check__check_title
+  script: scripts/check_title.py
+  exit_code: 0
+  timed_out: false
+  outputs: none
+  stdout:
+  45 characters (limit 70)
+  in capitals: MINUTES
+
+  stderr:
+  (empty)

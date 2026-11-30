@@ -15,6 +15,9 @@ Python 3.11 or newer (checked on 3.12).
 
     pip install "jamjet[sidecar]==0.13.0"
 
+Steps 1 to 12 use 0.13.0. Step 13 needs 0.15.0, and its README says
+what to install.
+
 ## Before you start
 
 Set a signing key for the audit log:
@@ -71,6 +74,15 @@ did. None was run on `anthropic/claude-sonnet-5-5`.
 | [step-10-untrusted-reply](step-10-untrusted-reply/) | A venue reply that gives orders; the approval rule holds the payment | in-process, then durable |
 | [step-11-checks](step-11-checks/) | Two checks that fail when the approval rule is removed | in-process |
 | [step-12-known-venues](step-12-known-venues/) | Tools that refuse a venue they do not know | in-process |
+
+## A skill
+
+Step 13 builds on step 12 and needs jamjet 0.15.0. It was checked on
+the scripted model only.
+
+| Step | What it adds | Runs |
+|---|---|---|
+| [step-13-contract-skill](step-13-contract-skill/) | A locked Agent Skill that checks the deposit; while it is loaded, its cap refuses the payment | in-process |
 
 ## Challenge solutions
 

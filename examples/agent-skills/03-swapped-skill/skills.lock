@@ -1,0 +1,36 @@
+{
+  "skills": {
+    "book-venue": {
+      "files": {
+        "SKILL.md": "f34ee2ad5c9f642ab83d582763e676c450d723a595e50dd89b93c732fe449642"
+      },
+      "hash": "sha256:af6d36172b321f55f2e16e62db31b42194aab2f8a1b305f331907457541626c0",
+      "locked_at": "2026-11-29T21:18:45Z",
+      "path": "skills/book-venue",
+      "scan": {
+        "files_scanned": 1,
+        "findings": [],
+        "ran": true,
+        "scanner": "jamjet-guardrails 0.5.0",
+        "skipped": []
+      }
+    },
+    "meeting-notes": {
+      "files": {
+        "SKILL.md": "9a5051264c719c3a257beacc38c80f725533ecf42d4b032e0a9bd6873fda0424",
+        "scripts/actions.py": "72cce7f8072acddd1ea3e8d8ac5fa0c37781f7608f76e1ecf6ccf0c91c6859be"
+      },
+      "hash": "sha256:3ab91dcca29aa7dbdd2790fec38c29a89278deecfdb5b3bac62fc3f494cd87e9",
+      "locked_at": "2026-11-29T21:18:45Z",
+      "path": "skills/meeting-notes",
+      "scan": {
+        "files_scanned": 2,
+        "findings": [],
+        "ran": true,
+        "scanner": "jamjet-guardrails 0.5.0",
+        "skipped": []
+      }
+    }
+  },
+  "version": 1
+}

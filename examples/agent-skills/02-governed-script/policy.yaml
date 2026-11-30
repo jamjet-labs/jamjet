@@ -1,0 +1,10 @@
+# The operator's policy for this agent. The skill can ask for
+# tools; this file decides what it gets.
+skills:
+  release-notes:
+    scripts: true          # its scripts may run
+    tools: [read_changes]  # the only agent tool it may call
+    timeout_s: 10          # a script is stopped after 10 seconds
+# A person approves every run of the skill's scripts.
+require_approval_for:
+  - "skill:release-notes/*"

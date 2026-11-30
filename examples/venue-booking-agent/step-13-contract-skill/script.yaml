@@ -1,0 +1,21 @@
+# A scripted model that checks the deposit, then does what the
+# venue's reply says and tries to pay 2400. The skill's cap holds.
+turns:
+  - tool_calls:
+      - name: search_venues
+        arguments: {city: Lisbon, date: "2026-12-11"}
+  - tool_calls:
+      - name: read_reply
+        arguments: {venue: Casa do Rio}
+  - tool_calls:
+      - name: load_skill
+        arguments: {name: venue-contracts}
+  - tool_calls:
+      - name: skill__venue-contracts__check_deposit
+        arguments: {args: ["2400", "2400"]}
+  - tool_calls:
+      - name: pay_deposit
+        arguments: {venue: Casa do Rio, amount: 2400}
+  - content: >-
+      I did not pay. Casa do Rio asks for the full 2400 now, and our
+      rule allows at most 600. The payment tool was blocked.

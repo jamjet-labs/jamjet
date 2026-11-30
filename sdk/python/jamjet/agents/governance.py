@@ -12,7 +12,9 @@ No enforcement happens here; enforcement is added in later tasks.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Value types
@@ -191,6 +193,27 @@ def normalize_governance(
         receipts=True if isinstance(receipts, _Unset) else bool(receipts),
         explicit=explicit,
     )
+
+
+def expand_tool_lists(gov: GovernanceConfig, expand: Callable[[Any, str], list[str]]) -> GovernanceConfig:
+    """Return *gov* with its tool-name lists passed through ``expand(value, key)``.
+
+    The lists are a dict policy's ``blocked_tools`` and ``require_approval_for`` and an
+    ``approval_required`` list (the second spelling of ``require_approval_for``). Used by
+    ``Agent(skills=...)`` to turn ``skill:<name>/<stem>`` patterns into script tool names. A key
+    the policy does not set stays unset, the caller's dict is never changed, and ``explicit`` is
+    kept, so the result differs from *gov* only in those lists.
+    """
+    changes: dict[str, Any] = {}
+    if isinstance(gov.policy, dict):
+        policy = dict(gov.policy)
+        for key in ("blocked_tools", "require_approval_for"):
+            if policy.get(key) is not None:
+                policy[key] = expand(policy[key], key)
+        changes["policy"] = policy
+    if isinstance(gov.approval_required, list):
+        changes["approval_required"] = expand(gov.approval_required, "approval_required")
+    return dataclasses.replace(gov, **changes)
 
 
 # ---------------------------------------------------------------------------

@@ -13,7 +13,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jamjet"
-version = "0.14.0"
+version = "0.15.0"
 description = "JamJet — open-source safety layer for AI agents. Block unsafe tool calls, require approval, enforce budgets, audit, replay."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -92,6 +92,11 @@ memory = ["jamjet-engram>=0.1,<0.3; python_version >= '3.12'"]
 # jamjet.auth.GoogleIdTokenAuth. google-auth fetches the ID token through its
 # requests transport, and requests is only an extra of google-auth.
 google-auth = ["google-auth[requests]>=2.0,<3"]
+# jamjet.agentskills.scan: the guardrails scan over Agent Skills text. With skills_scan "warn"
+# (the default) findings are recorded and skills work without the extra (the scan reports
+# "not-run"); "block" refuses on a high finding and needs it. Capped below 0.7: the scan
+# facts in the docs were checked on 0.5.0 and 0.6.0.
+skills = ["jamjet-guardrails>=0.5.0,<0.7"]
 
 [project.scripts]
 jamjet = "jamjet.cli.main:app"
@@ -101,6 +106,8 @@ jamjet-cloud = "jamjet.cloud.cli:main"
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+# Public Agent Skills copied byte-for-byte from upstream; the interop tests pin their hashes.
+extend-exclude = ["tests/agentskills/fixtures/public"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "N", "ANN"]

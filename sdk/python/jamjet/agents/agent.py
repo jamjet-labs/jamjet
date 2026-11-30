@@ -29,7 +29,9 @@ Usage::
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
@@ -41,6 +43,7 @@ from jamjet.agents.governance import (
     Budget,
     GovernanceConfig,
     _Unset,
+    expand_tool_lists,
     normalize_governance,
     require_enforceable_approval,
 )
@@ -52,6 +55,7 @@ from jamjet.tools.decorators import ToolDefinition
 if TYPE_CHECKING:
     import httpx
 
+    from jamjet.agentskills.skillset import SkillSet
     from jamjet.deploy import DeployResult
     from jamjet.memory.engram_bridge import AgentMemory
     from jamjet.model import Model
@@ -138,6 +142,11 @@ class Agent:
         # engine then holds every node to that card's `allowed_tools`,
         # `blocked_tools`, `require_approval_for` and `allowed_delegations`.
         agent_ref: str | None = None,
+        # Agent Skills (preview): SKILL.md folders this agent may load. Each must be locked in
+        # `skills_lock` and unchanged since, or construction raises. Omitted or empty: no change.
+        skills: list[str | Path] | None = None,
+        # The lock file. A relative path resolves against the cwd at construction.
+        skills_lock: str | Path = "skills.lock",
     ) -> None:
         from jamjet.workflow.ir_compiler import agent_ref as _check_agent_ref  # noqa: PLC0415
 
@@ -212,6 +221,23 @@ class Agent:
             receipts=receipts,
         )
 
+        # Agent Skills (preview). Imported only when used, so an agent without
+        # skills runs none of this code and stays exactly as it was.
+        self.skillset: SkillSet | None = None
+        if isinstance(skills, (str, bytes, os.PathLike)):
+            # One path, not a list: iterating it would read each character as a folder name.
+            raise TypeError(
+                f"skills= takes a list of folders, got {type(skills).__name__} {skills!r}; use skills=[...]"
+            )
+        if skills:
+            from jamjet.agentskills.skillset import SkillSet as _SkillSet  # noqa: PLC0415
+
+            policy_rules = self.governance.policy if isinstance(self.governance.policy, dict) else None
+            self.skillset = _SkillSet.build(skills, Path(os.path.abspath(skills_lock)), policy_rules)
+            # `skill:<name>/<stem>` patterns become script tool names, checked fail-closed.
+            self.governance = expand_tool_lists(self.governance, self.skillset.expand_patterns)
+            self.instructions = instructions + "\n\n" + self.skillset.catalog_text()
+
         # Resolve tool definitions from decorated functions
         self._tools: list[ToolDefinition] = []
         for t in tools:
@@ -219,6 +245,11 @@ class Agent:
             if defn is None:
                 raise TypeError(f"{t!r} is not a @tool-decorated function. Wrap it with @jamjet.tool first.")
             self._tools.append(defn)
+        if self.skillset is not None:
+            from jamjet.agentskills.tools import check_no_shadowing  # noqa: PLC0415
+
+            check_no_shadowing(self.tool_names)
+            self._tools.extend(self.skillset.tool_definitions())
 
     @property
     def tool_names(self) -> list[str]:
@@ -257,7 +288,9 @@ class Agent:
 
     # ── Governance: receipts on by default (T3-4) ──────────────────────────
 
-    def _maybe_mint_receipt(self, prompt: str, output: Any) -> dict[str, Any] | None:
+    def _maybe_mint_receipt(
+        self, prompt: str, output: Any, tool_calls: list[dict[str, Any]] | None = None
+    ) -> dict[str, Any] | None:
         """Mint an AgentBoundary receipt for this turn when receipts are enabled.
 
         Receipts are ON by default (``GovernanceConfig.receipts``); a plain
@@ -266,17 +299,27 @@ class Agent:
         ``receipt_emitter`` if set), or ``None`` when ``receipts=False``. Reuses
         the exact mint path :func:`jamjet.gate` uses, so agent receipts and
         gated-tool receipts are consistent.
+
+        An agent with skills passes the run's *tool_calls*; the receipt then commits to the skills
+        that were active (see :func:`jamjet.agents.receipts.agent_action_arguments`). Without skills,
+        or when none was loaded, the receipt is exactly what it was.
         """
         if not self.governance.receipts:
             return None
         from jamjet.agents.receipts import mint_agent_receipt  # noqa: PLC0415
 
+        active_skills: list[str] | None = None
+        if self.skillset is not None and tool_calls:
+            from jamjet.agents.audit import run_active_skills  # noqa: PLC0415
+
+            active_skills = run_active_skills(tool_calls)
         return mint_agent_receipt(
             agent_name=self.name,
             model=self.model,
             prompt=prompt,
             output="" if output is None else str(output),
             emitter=self._receipt_emitter,
+            active_skills=active_skills,
         )
 
     # ── Governance: per-action signed audit on by default (C1) ─────────────
@@ -605,6 +648,9 @@ class Agent:
 
         spec = self.compile()
         rt = LocalRuntime()
+        # Agent Skills: the manifest frozen at construction goes to the dispatch path, which guards
+        # every tool call with it. Without skills the call is exactly as before.
+        skill_kwargs: dict[str, Any] = {} if self.skillset is None else {"skills": self.skillset.manifest()}
         # T3-7: thread governance into the in-process seam so budget / allowlist
         # / PII enforce on agent.run() (in-process) at parity with run_durable()
         # (the durable IR).  Without this the seam was built allow-all / no-budget
@@ -615,15 +661,21 @@ class Agent:
             prompt,
             governance=self.governance,
             initial_messages=initial_messages,
+            **skill_kwargs,
         )
-        receipt = self._maybe_mint_receipt(prompt, result.output)
+        tool_calls = [tc.model_dump() for tc in result.tool_calls]
+        receipt = self._maybe_mint_receipt(prompt, result.output, tool_calls)
         agent_result = AgentResult(
             output=result.output,
-            tool_calls=[tc.model_dump() for tc in result.tool_calls],
+            tool_calls=tool_calls,
             ir=spec.model_dump(),
             duration_us=result.duration_ms * 1000,
             receipt=receipt,
         )
+        if self.skillset is not None:
+            from jamjet.agentskills.dispatch import skill_outputs  # noqa: PLC0415
+
+            agent_result.skill_outputs = skill_outputs(agent_result.tool_calls)
         agent_result.audit = self._maybe_emit_audit(prompt, agent_result, execution_id=result.execution_id)
 
         # T4-2: persist the session turn (in-process path: no full_messages).
@@ -792,14 +844,23 @@ class Agent:
                 from jamjet.model.seam import Model as _Seam  # noqa: PLC0415
 
                 seam = model if model is not None else _Seam(middleware=default_model_middleware(self.governance))
-                execution = await drive_run(
-                    client,
-                    exec_id,
-                    queues=list(DRIVE_QUEUES),
-                    model=seam,
-                    run_key=run_key,
-                    lease_secs=lease_secs,
-                )
+                # Agent Skills: the dispatch steps run here, in the process that built the agent,
+                # so the skills root defaults to its lock folder (JAMJET_SKILLS_ROOT still wins).
+                # A separate worker keeps JAMJET_SKILLS_ROOT or its cwd.
+                skills_root_ctx: Any = contextlib.nullcontext()
+                if self.skillset is not None:
+                    from jamjet.agentskills.tools import default_skills_root  # noqa: PLC0415
+
+                    skills_root_ctx = default_skills_root(self.skillset.lock.path.parent)
+                with skills_root_ctx:
+                    execution = await drive_run(
+                        client,
+                        exec_id,
+                        queues=list(DRIVE_QUEUES),
+                        model=seam,
+                        run_key=run_key,
+                        lease_secs=lease_secs,
+                    )
             else:
                 try:
                     execution = await self._poll_to_terminal(client, exec_id, runtime_url)
@@ -823,7 +884,7 @@ class Agent:
         result.execution_id = exec_id
         # Mint the turn receipt + emit the per-action signed audit chain from the
         # durable run's extracted result (both on by default), mirroring run().
-        result.receipt = self._maybe_mint_receipt(prompt, result.output)
+        result.receipt = self._maybe_mint_receipt(prompt, result.output, result.tool_calls)
         result.audit = self._maybe_emit_audit(prompt, result, execution_id=exec_id)
 
         # T4-2: persist the session with the full messages from the engine
@@ -1044,12 +1105,54 @@ class Agent:
             output = self._last_assistant_content(messages)
         output = self._resolve_artifact_sentinel(output, events)
 
+        tool_calls = self._tool_calls_from_messages(messages)
+        skill_kwargs: dict[str, Any] = {}
+        if getattr(self, "skillset", None) is not None:
+            # Agent Skills: each call's skill events and active skills, from the skill log the
+            # dispatch steps kept in state, in the in-process shape. An agent without skills
+            # gets nothing added.
+            from jamjet.agentskills.dispatch import skill_outputs  # noqa: PLC0415
+
+            tool_calls = self._with_skill_log(messages, tool_calls, state.get("agentskills_events"))
+            skill_kwargs["skill_outputs"] = skill_outputs(tool_calls)
         return AgentResult(
             output=output if isinstance(output, str) else ("" if output is None else str(output)),
-            tool_calls=self._tool_calls_from_messages(messages),
+            tool_calls=tool_calls,
             ir=ir,
             duration_us=duration_us,
+            **skill_kwargs,
         )
+
+    @staticmethod
+    def _with_skill_log(
+        messages: list[dict[str, Any]], tool_calls: list[dict[str, Any]], log: Any
+    ) -> list[dict[str, Any]]:
+        """*tool_calls* (one per ``role: tool`` message, in order) with ``skill_events`` and
+        ``active_skills`` from the durable skill log, joined by ``tool_call_id``.
+
+        A result with no log entry (an unknown tool, or a turn carried from an earlier run) gets
+        empty lists, so every entry has the same keys.
+        """
+        by_id: dict[Any, dict[str, Any]] = {}
+        for entry in log if isinstance(log, list) else []:
+            if isinstance(entry, dict) and entry.get("tool_call_id") is not None:
+                by_id[entry["tool_call_id"]] = entry
+        results = [m for m in messages if m.get("role") == "tool"]
+        out: list[dict[str, Any]] = []
+        for message, record in zip(results, tool_calls):
+            entry = by_id.get(message.get("tool_call_id"), {})
+            events = entry.get("skill_events")
+            active = entry.get("active_skills")
+            duration = entry.get("duration_us")
+            out.append(
+                {
+                    **record,
+                    "duration_us": duration if isinstance(duration, (int, float)) else record["duration_us"],
+                    "skill_events": list(events) if isinstance(events, list) else [],
+                    "active_skills": list(active) if isinstance(active, list) else [],
+                }
+            )
+        return out
 
     @staticmethod
     def _last_assistant_content(messages: list[dict[str, Any]]) -> str | None:
@@ -1202,6 +1305,7 @@ class AgentResult:
         receipt: dict[str, Any] | None = None,
         audit: list[Any] | None = None,
         execution_id: str | None = None,
+        skill_outputs: list[dict[str, Any]] | None = None,
     ) -> None:
         self.output = output
         self.tool_calls = tool_calls
@@ -1215,6 +1319,10 @@ class AgentResult:
         # The engine's execution id for a durable run (``run_durable``), so the
         # run can be found with ``jamjet executions``; ``None`` for ``run()``.
         self.execution_id = execution_id
+        # Agent Skills (preview): the files the run's skill scripts wrote, in call order, each
+        # ``{"name", "size", "sha256", "out_dir", "skill", "tool", "call_id"}`` with ``out_dir``
+        # relative to the skills root. Always ``[]`` for an agent without skills.
+        self.skill_outputs: list[dict[str, Any]] = list(skill_outputs) if skill_outputs else []
 
     def __str__(self) -> str:
         return self.output

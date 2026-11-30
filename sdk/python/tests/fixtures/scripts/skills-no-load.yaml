@@ -1,0 +1,6 @@
+# No skill is loaded, so every agent tool stays allowed.
+turns:
+  - tool_calls:
+      - name: pay_deposit
+        arguments: {amount: 500}
+  - content: "Deposit paid."

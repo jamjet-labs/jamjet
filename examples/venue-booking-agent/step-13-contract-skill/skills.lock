@@ -1,0 +1,21 @@
+{
+  "skills": {
+    "venue-contracts": {
+      "files": {
+        "SKILL.md": "e83f4c2ccd19a97c0af63c3c242c57a1449a632118409605ce15a4721bda1893",
+        "scripts/check_deposit.py": "516576e72703a5214b57c0173cf85432783022d6ba3487e46965f7f84eb51f10"
+      },
+      "hash": "sha256:6c3c8984bc89fcfb5440b6b6869cf4c64381e0404648b82061072edc0aef4cfc",
+      "locked_at": "2026-11-29T21:15:44Z",
+      "path": "skills/venue-contracts",
+      "scan": {
+        "files_scanned": 2,
+        "findings": [],
+        "ran": true,
+        "scanner": "jamjet-guardrails 0.5.0",
+        "skipped": []
+      }
+    }
+  },
+  "version": 1
+}

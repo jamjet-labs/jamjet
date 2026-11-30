@@ -30,6 +30,9 @@ class StrategyRunner(Protocol):
         tools: list[dict[str, Any]],
         tool_calls_log: list[dict[str, Any]],
         initial_messages: list[dict[str, Any]] | None = None,
+        skills: dict[str, Any] | None = None,
+        run_id: str | None = None,
+        skill_runner: Any | None = None,
     ) -> str: ...
 
 
@@ -51,8 +54,32 @@ async def execute_tool_calls(
     msg: Any,
     tool_map: dict[str, Any],
     tool_calls_log: list[dict[str, Any]],
+    *,
+    messages: list[Any] | None = None,
+    skills: dict[str, Any] | None = None,
+    run_id: str | None = None,
+    skill_runner: Any | None = None,
 ) -> list[dict[str, Any]]:
-    """Execute tool_calls on a model message; return tool result messages."""
+    """Execute tool_calls on a model message; return tool result messages.
+
+    With *skills* (the agent's frozen skill manifest) every call goes through the Agent Skills guard
+    and runs in a skill context; *messages* is the thread the model saw, already ending with *msg*
+    (with *messages* None the guard sees only this turn and the earlier ``load_skill`` entries of
+    *tool_calls_log*), and *run_id* names the run's script output folder. See
+    ``jamjet.agentskills.dispatch``. Without *skills* the other keywords are ignored and nothing changes.
+    """
+    if skills is not None:
+        from jamjet.agentskills.dispatch import dispatch_skill_turn  # noqa: PLC0415 - only agents with skills
+
+        return await dispatch_skill_turn(
+            msg,
+            tool_map,
+            tool_calls_log,
+            messages=messages,
+            manifest=skills,
+            run_id=run_id,
+            runner=skill_runner,
+        )
     results: list[dict[str, Any]] = []
     for tc in getattr(msg, "tool_calls", None) or []:
         name = tc.function.name

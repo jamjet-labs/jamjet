@@ -17,6 +17,9 @@ async def run(
     tools: list[dict[str, Any]],
     tool_calls_log: list[dict[str, Any]],
     initial_messages: list[dict[str, Any]] | None = None,
+    skills: dict[str, Any] | None = None,
+    run_id: str | None = None,
+    skill_runner: Any | None = None,
 ) -> str:
     tool_map = resolve_tool_map(spec.tools)
     max_iter = spec.limits.get("max_iterations", 10)
@@ -68,7 +71,17 @@ async def run(
                 step_results.append(msg.content or "")
                 break
             step_messages.append(msg)
-            step_messages.extend(await execute_tool_calls(msg, tool_map, tool_calls_log))
+            step_messages.extend(
+                await execute_tool_calls(
+                    msg,
+                    tool_map,
+                    tool_calls_log,
+                    messages=step_messages,
+                    skills=skills,
+                    run_id=run_id,
+                    skill_runner=skill_runner,
+                )
+            )
         else:
             step_results.append("")
 

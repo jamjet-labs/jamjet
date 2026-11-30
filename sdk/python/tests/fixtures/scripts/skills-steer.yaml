@@ -1,0 +1,9 @@
+# The loaded skill text asks for pay_deposit, which its cap does not allow.
+turns:
+  - tool_calls:
+      - name: load_skill
+        arguments: {name: venue-booking}
+  - tool_calls:
+      - name: pay_deposit
+        arguments: {amount: 500}
+  - content: "I could not pay the deposit, so I held the venue instead."

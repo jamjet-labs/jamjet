@@ -1,0 +1,9 @@
+# Loads the venue-booking skill, then calls a tool its cap allows.
+turns:
+  - tool_calls:
+      - name: load_skill
+        arguments: {name: venue-booking}
+  - tool_calls:
+      - name: search_venues
+        arguments: {city: Lisbon}
+  - content: "Casa do Rio fits 40 guests."

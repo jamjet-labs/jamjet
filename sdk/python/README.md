@@ -49,6 +49,7 @@ The rest of this README is the **Python authoring guide** — workflows, durabil
 - **`jamjet.cloud`** — optional two-line install for the hosted control plane (free tier: 5K traces/mo, single project)
 - **`jamjet.integrations.openai_guardrail`** — drop-in guardrail for the OpenAI Agents SDK that runs the same `policy.yaml`
 - **The runtime's MCP server** (`/mcp`) starts, inspects and approves runs, and `jamjet mcp connect` lists any MCP server's tools
+- **Agent Skills (preview)**: load `SKILL.md` folders into an `Agent`, pinned by `skills.lock`, capped by your policy and recorded in the audit chain
 
 ---
 
@@ -322,6 +323,16 @@ A workflow cannot call MCP tools or A2A agents: registration refuses
 and the
 [A2A guide](https://github.com/jamjet-labs/jamjet/blob/main/docs/guides/a2a-guide.md).
 
+### Agent Skills (preview)
+
+`Agent(skills=[...], skills_lock="skills.lock", policy={"skills": {...}})` loads
+[Agent Skills](https://agentskills.io) folders. `jamjet skills lock` pins a hash of every file, and
+an agent refuses to build when a skill changed since. A skill's `allowed-tools` is only a request:
+the policy decides which tools it may use and whether its scripts run. Every load, script run and
+refusal goes into the agent's audit chain. Scripts run as your user with your file and network
+access; JamJet controls whether they run, not what they reach. See the
+[Agent Skills guide](https://github.com/jamjet-labs/jamjet/blob/main/docs/adk/agent-skills.md).
+
 ---
 
 ## Durability across frameworks
@@ -508,6 +519,7 @@ Read more: [Architecture Overview](https://github.com/jamjet-labs/jamjet/blob/ma
 | Guide | Description |
 |-------|-------------|
 | [Security](https://github.com/jamjet-labs/jamjet/blob/main/docs/guides/security.md) | Tokens, RBAC, tenant policy, secrets, signed audit log |
+| [Agent Skills](https://github.com/jamjet-labs/jamjet/blob/main/docs/adk/agent-skills.md) | SKILL.md folders in an `Agent`: lock, caps, audit (preview) |
 | [Tool Sandboxing](https://github.com/jamjet-labs/jamjet/blob/main/docs/guides/wasi-sandboxing.md) | What runs where, and how to contain workers |
 | [Eval Node](https://github.com/jamjet-labs/jamjet/blob/main/docs/guides/eval.md) | Evaluation as a workflow primitive |
 | [ANP Discovery](https://github.com/jamjet-labs/jamjet/blob/main/docs/guides/anp.md) | Decentralized agent discovery via DID |

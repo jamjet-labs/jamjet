@@ -22,6 +22,9 @@ Commands:
   jamjet demo approval            Show pause-for-approval flow
   jamjet demo budget-cap          Show budget enforcement
   jamjet demo mcp-tool-policy     Show MCP-shaped policy evaluation
+  jamjet skills lock    Validate, hash, scan and pin Agent Skills in skills.lock
+  jamjet skills verify  Fail when a locked skill drifted (CI)
+  jamjet skills show    Show a skill, its files and its effective cap
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ from rich.text import Text
 
 from jamjet.cli.audit_trail import _BIDI_CONTROLS, display_id
 from jamjet.cli.demo import demo_app
+from jamjet.cli.skills import skills_app
 from jamjet.client import JamjetClient
 from jamjet.deploy import LOCAL_RUNTIME_URL
 from jamjet.transport import OutcomeUnknown
@@ -148,6 +152,7 @@ app.add_typer(mcp_app, name="mcp")
 app.add_typer(a2a_app, name="a2a")
 app.add_typer(eval_app, name="eval")
 app.add_typer(demo_app, name="demo")
+app.add_typer(skills_app, name="skills")
 ops_app = typer.Typer(help="Operate an engine", no_args_is_help=True)
 app.add_typer(ops_app, name="ops")
 
