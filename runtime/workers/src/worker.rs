@@ -451,6 +451,9 @@ impl Worker {
                             // reservation prevents.
                             let limit = node_timeout(&ir, node_def);
                             let ttl = Self::reservation_ttl(limit);
+                            // Whether the reservation is this attempt's. Not
+                            // so when it runs beside a dead attempt's.
+                            let mut ours = true;
                             let claimed = match self
                                 .await_or_claim_effect(
                                     &key,
@@ -475,6 +478,7 @@ impl Worker {
                                         .get(&kind_tag)
                                         .is_some_and(|e| !e.has_outside_effect()) =>
                                 {
+                                    ours = false;
                                     None
                                 }
                                 // Held, and no result appeared. Back to pending
@@ -616,6 +620,9 @@ impl Worker {
                                                     .await
                                                 {
                                                     Ok(jamjet_state::ReserveOutcome::Acquired) => {}
+                                                    Ok(jamjet_state::ReserveOutcome::Held {
+                                                        ..
+                                                    }) if !ours => {}
                                                     Ok(jamjet_state::ReserveOutcome::Held {
                                                         owner,
                                                         ..
@@ -1936,6 +1943,18 @@ mod tests {
         recorded: Option<serde_json::Value>,
     ) -> (usize, Vec<serde_json::Value>, u64) {
         let (backend, eid) = backend_with_timeouts(None, None).await;
+        retry_on(backend, eid, Duration::from_millis(10), executor, recorded).await
+    }
+
+    /// [`retry_under_a_left_reservation`] on `backend`, with a step that runs
+    /// for `runs_for`.
+    async fn retry_on(
+        backend: Arc<InMemoryBackend>,
+        eid: ExecutionId,
+        runs_for: Duration,
+        executor: impl FnOnce(CountingSleep) -> Arc<dyn NodeExecutor>,
+        recorded: Option<serde_json::Value>,
+    ) -> (usize, Vec<serde_json::Value>, u64) {
         let key = jamjet_state::derive_idempotency_key(backend.as_ref(), &eid, "n1")
             .await
             .unwrap();
@@ -1944,7 +1963,7 @@ mod tests {
             .await
             .unwrap();
         let fired = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let sleep = CountingSleep(Duration::from_millis(10), fired.clone());
+        let sleep = CountingSleep(runs_for, fired.clone());
         let worker = make_worker(Arc::clone(&backend)).register_executor("tool", executor(sleep));
         let item = backend
             .claim_work_item("test-worker", &["default"])
@@ -1989,6 +2008,24 @@ mod tests {
         assert!((10..15).contains(&took), "{took} s");
     }
 
+    /// With no time limit the step renews the reservation while it runs. One
+    /// that runs beside a dead attempt's does not own it, and being refused
+    /// the renewal is no reason to fail the step.
+    #[tokio::test(start_paused = true)]
+    async fn a_long_step_without_an_effect_outlasts_a_dead_reservation() {
+        let (backend, eid) = backend_with_timeouts(Some(serde_json::json!({})), None).await;
+        let (fired, outputs, took) = retry_on(
+            backend,
+            eid,
+            Duration::from_secs(250),
+            |s| Arc::new(CountingPure(s)),
+            None,
+        )
+        .await;
+        assert_eq!((fired, outputs.len()), (1, 1));
+        assert!(took >= 250, "{took} s");
+    }
+
     /// The same step under the same reservation, with an effect: not fired.
     #[tokio::test(start_paused = true)]
     async fn a_step_with_an_effect_still_waits_out_a_dead_reservation() {
@@ -2007,9 +2044,9 @@ mod tests {
         assert_eq!(outputs, vec![serde_json::json!({ "by": "the holder" })]);
     }
 
-    /// Every executor counts as having an effect unless it is one of these.
+    /// The steps that only read the run say so; the default says otherwise.
     #[test]
-    fn only_the_engines_own_reading_steps_have_no_effect() {
+    fn the_reading_steps_say_they_have_no_effect() {
         use crate::executors::*;
         let backend: Arc<dyn StateBackend> = Arc::new(InMemoryBackend::new());
         assert!(!ConditionNodeExecutor::new().has_outside_effect());
