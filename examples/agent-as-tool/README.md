@@ -51,3 +51,18 @@ mapping today.
 This example stops at the compiled workflow. The bundled JamJet runtime has no
 executor for `agent_tool` nodes and refuses to register a workflow that contains
 one, so there is no live run to try yet. The endpoint URL is a placeholder.
+
+## Research brief (streaming)
+
+[`research_brief.py`](research_brief.py) configures a source analyst for a long
+research pass. Streaming is useful when a caller can display partial results
+while analysis continues. The example records a cost budget, timeout, input
+mapping and output key in the compiled graph:
+
+```bash
+python examples/agent-as-tool/research_brief.py
+```
+
+This prints the workflow IR offline. The bundled runtime does not execute
+agent-tool nodes or apply the input mapping, so the example does not stream
+live results or enforce the budget.
