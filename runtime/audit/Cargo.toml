@@ -28,7 +28,10 @@ sha2 = { workspace = true }
 hmac = "0.13"
 hex = "0.4"
 # Ed25519 audit signing: third parties verify with the public key alone.
-ed25519-dalek = "2"
+ed25519-dalek = "3"
+# Not used directly. A floor under the version ed25519-dalek links: it accepts
+# 5.0.0, and 5.1.0 is the first release with RUSTSEC-2026-0620 fixed.
+curve25519-dalek = { version = "5.1.0", default-features = false }
 base64 = "0.22"
 zeroize = "1"
 tokio = { workspace = true }

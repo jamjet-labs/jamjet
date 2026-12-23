@@ -39,7 +39,8 @@ tokio-stream = "0.1"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# 1.0.157 is the first release with RUSTSEC-2026-0649, -0650 and -0659 fixed.
+serde_json = "1.0.157"
 serde_yaml = "0.9"
 
 # Database
