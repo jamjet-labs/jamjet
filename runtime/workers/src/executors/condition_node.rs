@@ -61,6 +61,11 @@ struct BranchDef {
 
 #[async_trait]
 impl NodeExecutor for ConditionNodeExecutor {
+    /// Only reads the run and returns its result.
+    fn has_outside_effect(&self) -> bool {
+        false
+    }
+
     async fn execute(&self, item: &WorkItem) -> Result<ExecutionResult, ExecutorError> {
         let start = std::time::Instant::now();
 

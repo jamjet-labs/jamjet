@@ -44,6 +44,11 @@ impl HumanApprovalExecutor {
 
 #[async_trait]
 impl NodeExecutor for HumanApprovalExecutor {
+    /// Only reads the run and returns its result.
+    fn has_outside_effect(&self) -> bool {
+        false
+    }
+
     async fn execute(&self, item: &WorkItem) -> Result<ExecutionResult, ExecutorError> {
         let start = std::time::Instant::now();
         let events = self
@@ -191,6 +196,11 @@ pub struct LimitExceededExecutor;
 
 #[async_trait]
 impl NodeExecutor for LimitExceededExecutor {
+    /// Only reads the run and returns its result.
+    fn has_outside_effect(&self) -> bool {
+        false
+    }
+
     async fn execute(&self, item: &WorkItem) -> Result<ExecutionResult, ExecutorError> {
         Err(ExecutorError::Fatal(format!(
             "strategy limit reached at node '{}'; the run stops here",

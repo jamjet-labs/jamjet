@@ -463,6 +463,20 @@ impl Worker {
                             {
                                 Ok(EffectClaim::Ours) => None,
                                 Ok(EffectClaim::Recorded(rec)) => Some(rec),
+                                // Held, and no result appeared, but the step
+                                // acts on nothing outside: running it again
+                                // repeats nothing, and the fence still lets
+                                // only this lease commit the item. Waiting out
+                                // a dead holder's reservation held an approved
+                                // run for up to 300 s after a database restart.
+                                Ok(EffectClaim::HeldUntil(_))
+                                    if self
+                                        .executors
+                                        .get(&kind_tag)
+                                        .is_some_and(|e| !e.has_outside_effect()) =>
+                                {
+                                    None
+                                }
                                 // Held, and no result appeared. Back to pending
                                 // until the holder's reservation lapses, with
                                 // no attempt charged: a crash mid-effect left
@@ -1895,6 +1909,113 @@ mod tests {
                 .any(|e| matches!(e.kind, EventKind::NodeCompleted { .. })),
             "{events:?}"
         );
+    }
+
+    /// [`CountingSleep`], for a step that acts on nothing outside.
+    struct CountingPure(CountingSleep);
+
+    #[async_trait::async_trait]
+    impl NodeExecutor for CountingPure {
+        fn has_outside_effect(&self) -> bool {
+            false
+        }
+
+        async fn execute(
+            &self,
+            item: &jamjet_state::backend::WorkItem,
+        ) -> Result<ExecutionResult, ExecutorError> {
+            self.0.execute(item).await
+        }
+    }
+
+    /// Run `n1` once while a crashed attempt's 300 s reservation is live, and
+    /// `recorded` (if any) shows up as its result 2 s in. How often the step
+    /// fired, the outputs its completions carry, and the seconds it took.
+    async fn retry_under_a_left_reservation(
+        executor: impl FnOnce(CountingSleep) -> Arc<dyn NodeExecutor>,
+        recorded: Option<serde_json::Value>,
+    ) -> (usize, Vec<serde_json::Value>, u64) {
+        let (backend, eid) = backend_with_timeouts(None, None).await;
+        let key = jamjet_state::derive_idempotency_key(backend.as_ref(), &eid, "n1")
+            .await
+            .unwrap();
+        backend
+            .reserve_tool_effect(&key, &eid, "n1", "dead", -1, Duration::from_secs(300))
+            .await
+            .unwrap();
+        let fired = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sleep = CountingSleep(Duration::from_millis(10), fired.clone());
+        let worker = make_worker(Arc::clone(&backend)).register_executor("tool", executor(sleep));
+        let item = backend
+            .claim_work_item("test-worker", &["default"])
+            .await
+            .unwrap()
+            .unwrap();
+        if let Some(result) = recorded {
+            let backend = Arc::clone(&backend);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                backend.seed_tool_effect_for_test(key, result);
+            });
+        }
+        let started = tokio::time::Instant::now();
+        worker.execute_item(item).await.unwrap();
+        let took = started.elapsed().as_secs();
+        let outputs = backend
+            .get_events(&eid)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| match e.kind {
+                EventKind::NodeCompleted { output, .. } => Some(output),
+                _ => None,
+            })
+            .collect();
+        (
+            fired.load(std::sync::atomic::Ordering::SeqCst),
+            outputs,
+            took,
+        )
+    }
+
+    /// A step that acts on nothing outside does not wait out a reservation a
+    /// crashed attempt left: it looks for a result as any step does, then
+    /// runs. It waited the full 300 s.
+    #[tokio::test(start_paused = true)]
+    async fn a_step_without_an_effect_does_not_wait_out_a_dead_reservation() {
+        let (fired, outputs, took) =
+            retry_under_a_left_reservation(|s| Arc::new(CountingPure(s)), None).await;
+        assert_eq!((fired, outputs.len()), (1, 1));
+        assert!((10..15).contains(&took), "{took} s");
+    }
+
+    /// The same step under the same reservation, with an effect: not fired.
+    #[tokio::test(start_paused = true)]
+    async fn a_step_with_an_effect_still_waits_out_a_dead_reservation() {
+        let (fired, outputs, _) = retry_under_a_left_reservation(|s| Arc::new(s), None).await;
+        assert_eq!((fired, outputs.len()), (0, 0));
+    }
+
+    /// A result the holder records meanwhile is replayed, not run again, for
+    /// a step without an effect too.
+    #[tokio::test(start_paused = true)]
+    async fn a_step_without_an_effect_replays_a_result_that_appears() {
+        let recorded = serde_json::json!({ "output": { "by": "the holder" }, "state_patch": {} });
+        let (fired, outputs, _) =
+            retry_under_a_left_reservation(|s| Arc::new(CountingPure(s)), Some(recorded)).await;
+        assert_eq!(fired, 0);
+        assert_eq!(outputs, vec![serde_json::json!({ "by": "the holder" })]);
+    }
+
+    /// Every executor counts as having an effect unless it is one of these.
+    #[test]
+    fn only_the_engines_own_reading_steps_have_no_effect() {
+        use crate::executors::*;
+        let backend: Arc<dyn StateBackend> = Arc::new(InMemoryBackend::new());
+        assert!(!ConditionNodeExecutor::new().has_outside_effect());
+        assert!(!HumanApprovalExecutor::new(backend).has_outside_effect());
+        assert!(!LimitExceededExecutor.has_outside_effect());
+        assert!(NoopExecutor.has_outside_effect(), "the default");
     }
 
     /// Aborting a pool worker's handle stops the worker. It ran in a task of

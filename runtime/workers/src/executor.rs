@@ -75,6 +75,18 @@ impl From<&str> for ExecutorError {
 pub trait NodeExecutor: Send + Sync {
     async fn execute(&self, item: &WorkItem) -> Result<ExecutionResult, ExecutorError>;
 
+    /// Whether running this may act on anything outside the engine: a call, a
+    /// charge, a message, a write. `true` unless an executor says otherwise,
+    /// and one that does must only read the run and return its result.
+    ///
+    /// It decides what a retry does when an earlier attempt still holds the
+    /// step's reservation and recorded no result. With an effect, the retry
+    /// waits for the reservation to lapse, as the effect may have happened.
+    /// Without one, it runs the step again.
+    fn has_outside_effect(&self) -> bool {
+        true
+    }
+
     /// Execute with streaming event emission. Default delegates to `execute()`.
     async fn execute_streaming(
         &self,
