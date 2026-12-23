@@ -15,6 +15,13 @@ JamJet uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ed25519-dalek` 3 with `curve25519-dalek` 5.1.0 fixes RUSTSEC-2026-0620. Audit signatures
   made before the upgrade still verify.
 
+### Fixed
+
+- An approval or condition step cut off mid-step, as by a database restart, no longer waits
+  out the dead attempt's reservation (up to 300 s) before it runs again. Steps that act on
+  anything outside the engine still wait, so an effect is not run twice. An executor says
+  which it is with `NodeExecutor::has_outside_effect`, `true` unless it says otherwise.
+
 ## 0.6.0 - 2026-11-24
 
 ### Added
