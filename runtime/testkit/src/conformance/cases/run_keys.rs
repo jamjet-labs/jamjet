@@ -140,10 +140,16 @@ pub async fn a_key_started_twice_makes_one_run(fx: &Fixture) {
 /// or one start after the other would give the same answers.
 pub async fn two_starts_with_one_key_at_once_make_one_run(fx: &Fixture) {
     const ROUNDS: usize = 50;
+    // An in-memory start takes microseconds, so on a busy machine 50 rounds
+    // can pass without one overlap. Go on until one does, up to this many.
+    const MOST_ROUNDS: usize = 2000;
     let first: Arc<dyn StateBackend> = fx.backend.clone();
     let second = fx.second.clone().unwrap_or_else(|| first.clone());
     let mut overlapped = 0;
-    for round in 0..ROUNDS {
+    for round in 0..MOST_ROUNDS {
+        if round >= ROUNDS && overlapped > 0 {
+            break;
+        }
         let key = new_key();
         let (one, two) = (ExecutionId::new(), ExecutionId::new());
         let (a, b) = (first.clone(), second.clone());
@@ -177,7 +183,7 @@ pub async fn two_starts_with_one_key_at_once_make_one_run(fx: &Fixture) {
     }
     assert!(
         overlapped > 0,
-        "the two starts never overlapped in {ROUNDS} rounds, so no round raced"
+        "the two starts never overlapped in {MOST_ROUNDS} rounds, so no round raced"
     );
 }
 

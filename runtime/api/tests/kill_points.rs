@@ -275,6 +275,16 @@ impl Kill {
     }
 }
 
+/// The answer to a write that sets off the pass the engine dies in: 200, or
+/// none when the scheduler ran the pass, and the abort cut the connection,
+/// before the answer was sent. The case still shows the write landed: without
+/// it the engine never reaches the point, and `died` fails.
+fn landed_or_cut_off(answer: Result<(u16, Value), reqwest::Error>) {
+    if let Ok((st, body)) = answer {
+        assert_eq!(st, 200, "{body}");
+    }
+}
+
 /// How many times `kind` is in `kinds`.
 fn count(kinds: &[String], kind: &str) -> usize {
     kinds.iter().filter(|k| *k == kind).count()
@@ -300,10 +310,8 @@ async fn dispatch_before_commit(backend: Backend, name: &str) {
         return;
     };
     let row = k.request().await;
-    let (st, body) = approve(&k.http, &k.a.base(), &k.store.reviewer, &row)
-        .await
-        .unwrap();
-    assert_eq!(st, 200, "{body}");
+    let answer = approve(&k.http, &k.a.base(), &k.store.reviewer, &row).await;
+    landed_or_cut_off(answer);
     k.died().await;
     let kinds = k.kinds().await;
     assert_eq!(
@@ -338,10 +346,8 @@ async fn dispatch_after_commit(backend: Backend, name: &str) {
         return;
     };
     let row = k.request().await;
-    let (st, body) = approve(&k.http, &k.a.base(), &k.store.reviewer, &row)
-        .await
-        .unwrap();
-    assert_eq!(st, 200, "{body}");
+    let answer = approve(&k.http, &k.a.base(), &k.store.reviewer, &row).await;
+    landed_or_cut_off(answer);
     k.died().await;
     let kinds = k.kinds().await;
     assert_eq!(
@@ -398,10 +404,8 @@ async fn finish_before_commit(backend: Backend, name: &str) {
         return;
     };
     let item = k.claim(30).await;
-    let (st, body) = complete(&k.http, &k.a.base(), &k.store.developer, &item)
-        .await
-        .unwrap();
-    assert_eq!(st, 200, "{body}");
+    let answer = complete(&k.http, &k.a.base(), &k.store.developer, &item).await;
+    landed_or_cut_off(answer);
     k.died().await;
     let kinds = k.kinds().await;
     assert_eq!(
