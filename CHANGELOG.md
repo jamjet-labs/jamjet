@@ -9,6 +9,12 @@ JamJet uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- `serde_json` 1.0.157 fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+- `ed25519-dalek` 3 with `curve25519-dalek` 5.1.0 fixes RUSTSEC-2026-0620. Audit signatures
+  made before the upgrade still verify.
+
 ## 0.6.0 - 2026-11-24
 
 ### Added
