@@ -1087,33 +1087,55 @@ async fn waiting_claims_are_capped_per_principal() {
     )
     .await;
     let e = start(&state, Some(&token), "wf-many").await;
-    let req = json!({ "execution_id": e, "node_id": "second", "wait_ms": 2000 });
-    let mut waiters = Vec::new();
-    for i in 0..jamjet_api::routes::MAX_WAITING_CLAIMS_PER_PRINCIPAL {
-        let (state, req, token) = (state.clone(), req.clone(), token.clone());
-        waiters.push(tokio::spawn(async move {
-            claim(&state, Some(&token), &format!("w{i}"), req).await
-        }));
-    }
-    // Let them all start waiting.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // One claim more than may wait, all at once and with the longest wait, so
+    // however slowly they start, the last to arrive finds every slot taken.
+    // It is the first to answer: the others hold their slots.
+    let most = jamjet_api::routes::MAX_WAITING_CLAIMS_PER_PRINCIPAL;
     let started = std::time::Instant::now();
-    let mut over = req.clone();
-    over["worker_id"] = json!("one-more");
-    over["queue_types"] = json!([QUEUE]);
-    let (st, retry_after, body) =
-        send_with_headers(&state, "POST", "/work-items/claim", Some(&token), over).await;
+    let mut claims = tokio::task::JoinSet::new();
+    for i in 0..=most {
+        let (state, token) = (state.clone(), token.clone());
+        let req = json!({
+            "execution_id": e,
+            "node_id": "second",
+            "wait_ms": jamjet_api::routes::MAX_CLAIM_WAIT_MS,
+            "worker_id": format!("w{i}"),
+            "queue_types": [QUEUE],
+        });
+        claims.spawn(async move {
+            send_with_headers(&state, "POST", "/work-items/claim", Some(&token), req).await
+        });
+    }
+    let (st, retry_after, body) = claims.join_next().await.unwrap().unwrap();
     assert_eq!(st, 429, "{body}");
     assert_eq!(retry_after.as_deref(), Some("1"), "{body}");
+    let cap = std::time::Duration::from_millis(jamjet_api::routes::MAX_CLAIM_WAIT_MS);
     assert!(
-        started.elapsed() < std::time::Duration::from_millis(1000),
+        started.elapsed() < cap,
         "the claim past the cap waited {:?}",
         started.elapsed()
     );
-    for w in waiters {
-        let (_, body) = w.await.unwrap();
-        assert_eq!(body, json!({ "claimed": false, "reason": "not_ready" }));
+    // The rest were let in to wait: they answer once the run ends.
+    let (st, body) = send(
+        &state,
+        "POST",
+        &format!("/executions/{e}/cancel"),
+        Some(&token),
+        json!({}),
+    )
+    .await;
+    assert!((200..300).contains(&st), "{st} {body}");
+    let mut waited = 0;
+    while let Some(answer) = claims.join_next().await {
+        let (st, _, body) = answer.unwrap();
+        assert_eq!(st, 200, "{body}");
+        assert_eq!(
+            body,
+            json!({ "claimed": false, "reason": "not_found", "status": "cancelled" })
+        );
+        waited += 1;
     }
+    assert_eq!(waited, most);
     let _ = std::fs::remove_file(path);
 }
 

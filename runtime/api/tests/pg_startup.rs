@@ -350,6 +350,24 @@ async fn advisory_locks_held(pool: &PgPool) -> i64 {
     .unwrap()
 }
 
+/// No lock is left held. Closing a connection tells the server to end the
+/// session and does not wait for it, so the locks go a moment later. A
+/// connection left open keeps its lock past the deadline.
+async fn no_advisory_lock_is_left(pool: &PgPool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let held = advisory_locks_held(pool).await;
+        if held == 0 {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{held} advisory locks still held 5 s after the connection closed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 // ── The schema check at start ────────────────────────────────────────────────
 
 /// An empty database is refused with what to run; after `migrate` the same
@@ -585,7 +603,7 @@ async fn a_failed_migration_leaves_the_previous_version_and_frees_the_lock() {
         .await
         .unwrap();
     assert!(!never, "the failed migration left nothing behind");
-    assert_eq!(advisory_locks_held(&pool).await, 0, "no lock is left held");
+    no_advisory_lock_is_left(&pool).await;
 
     // The next one does not wait for a lock the first kept.
     let again = tokio::time::timeout(Duration::from_secs(10), migrate_with(db.url(), &migrator))
@@ -597,7 +615,7 @@ async fn a_failed_migration_leaves_the_previous_version_and_frees_the_lock() {
 }
 
 /// A migrate refused on a newer schema closes its connection too, so the
-/// lock it took before reading the schema is free when it returns.
+/// lock it took before reading the schema is freed.
 #[tokio::test]
 async fn a_refused_migration_frees_the_lock() {
     let Some(db) = empty("a_refused_migration_frees_the_lock").await else {
@@ -614,7 +632,7 @@ async fn a_refused_migration_frees_the_lock() {
         ),
         "{refused:?}"
     );
-    assert_eq!(advisory_locks_held(&pool).await, 0, "no lock is left held");
+    no_advisory_lock_is_left(&pool).await;
 }
 
 /// `migrate --check` changes nothing and exits 0 current, 2 behind, 3 ahead,
