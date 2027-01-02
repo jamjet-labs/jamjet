@@ -344,7 +344,7 @@ JamJet does not replace LangChain, LangGraph, CrewAI, Google ADK, Spring AI, or 
 | **Temporal · Orkes · DBOS** | General durable workflows | Agent-native primitives: policy on tool calls, MCP/A2A, memory |
 | **Google · AWS · Azure agent platforms** | Cloud-native ecosystems | Open-source, cloud-neutral governance that works on-prem |
 
-Want to build the official integration for *your* framework? **[Claim a slot](https://github.com/jamjet-labs/jamjet-examples/issues?q=is%3Aissue+is%3Aopen+label%3Awanted-integration)**: 8 slots open, the first 10 merged contributors get JamJet swag.
+Want to build the official integration for *your* framework? **[Claim a slot](https://github.com/jamjet-labs/jamjet-examples/issues?q=is%3Aissue+is%3Aopen+label%3Awanted-integration)**: 8 slots open.
 
 ## Examples
 
@@ -408,7 +408,7 @@ Full docs at **[docs.jamjet.dev](https://docs.jamjet.dev/en/docs/open-source/qui
 Contributions welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Looking for a starter task?**
-- Build a [framework integration](https://github.com/jamjet-labs/jamjet-examples/issues?q=is%3Aissue+is%3Aopen+label%3Awanted-integration): 8 slots open, first 10 contributors get JamJet swag
+- Build a [framework integration](https://github.com/jamjet-labs/jamjet-examples/issues?q=is%3Aissue+is%3Aopen+label%3Awanted-integration): 8 slots open
 - Browse [good first issues](https://github.com/jamjet-labs/jamjet/labels/good%20first%20issue)
 - Join the conversation in [Discord](https://discord.gg/SAYnEj86fr)
 
